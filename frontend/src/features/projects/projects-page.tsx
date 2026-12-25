@@ -1,0 +1,253 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useAction } from "@/app/queries";
+import { useServices } from "@/app/services";
+import { QueryView } from "@/components/query-view";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { settled, useAppForm, validation } from "@/components/ui/form";
+import { endpoints } from "@/core/api/endpoints";
+import { queryFor } from "@/core/api/queries";
+import { AdrSpecPanel } from "./adr-spec-panel";
+import { KanbanBoardPanel } from "./kanban-board-panel";
+import { McpMockupPanel } from "./mcp-mockup-panel";
+import { TeamProgressPanel } from "./team-progress-panel";
+
+type ActiveTab = "kanban" | "specs" | "mcp" | "team";
+
+function CreateProjectDialog({
+  onCreated,
+  onClose,
+}: {
+  onCreated: (projectId: string) => void;
+  onClose: () => void;
+}) {
+  const { notices } = useServices();
+  const create = useAction(endpoints.projects.create);
+  const form = useAppForm({
+    defaultValues: {
+      code: "MK-CORE",
+      name: "",
+      description: "",
+    },
+    validationLogic: validation,
+    onSubmit: ({ value }) =>
+      settled(
+        create.mutateAsync(
+          {
+            body: {
+              code: value.code.trim().toUpperCase(),
+              name: value.name.trim(),
+              description: value.description.trim(),
+              wipLimit: 3,
+            },
+          },
+          {
+            onSuccess: (reply) => {
+              notices.success(`Proyek ${reply.data.code} berhasil dibuat.`);
+              onCreated(reply.data.id);
+              onClose();
+            },
+          },
+        ),
+      ),
+  });
+
+  return (
+    <Dialog title="Buat Proyek Mini Kanban" onClose={onClose}>
+      <form.AppForm>
+        <form.Frame
+          submit="Buat Proyek"
+          failure={create.error}
+          onCancel={onClose}
+        >
+          <form.AppField
+            name="code"
+            validators={{
+              onDynamic: ({ value }) =>
+                /^[A-Za-z0-9-]{2,20}$/.test(value.trim())
+                  ? undefined
+                  : {
+                      message: "Gunakan 2-20 huruf/angka/strip (mis. MK-CORE)",
+                    },
+            }}
+          >
+            {(field) => <field.Text label="Kode Proyek" />}
+          </form.AppField>
+          <form.AppField
+            name="name"
+            validators={{
+              onDynamic: ({ value }) =>
+                value.trim().length === 0
+                  ? { message: "Masukkan nama proyek" }
+                  : undefined,
+            }}
+          >
+            {(field) => <field.Text label="Nama Proyek" />}
+          </form.AppField>
+          <form.AppField name="description">
+            {(field) => <field.LongText label="Deskripsi Ruang Lingkup" />}
+          </form.AppField>
+        </form.Frame>
+      </form.AppForm>
+    </Dialog>
+  );
+}
+
+function WorkbenchView({ projectId }: { projectId: string }) {
+  const { api } = useServices();
+  const [tab, setTab] = useState<ActiveTab>("kanban");
+  const query = useQuery(
+    queryFor(api, endpoints.projects.overview, {
+      params: { id: projectId },
+    }),
+  );
+
+  return (
+    <QueryView query={query} loading="Memuat workbench proyek & graf ADR...">
+      {({ data }) => (
+        <div className="stack">
+          {data.project.driftCount > 0 && (
+            <div className="banner-warn" role="status">
+              <p>
+                {`Perhatian Arsitektur: terdapat ${data.project.driftCount} tiket terdampak perubahan ADR atau berstatus BLOCKED.`}
+              </p>
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setTab("kanban");
+                }}
+              >
+                Periksa Papan Kanban
+              </Button>
+            </div>
+          )}
+
+          <div className="row" role="region" aria-label="Mode Workbench">
+            <Button
+              variant={tab === "kanban" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("kanban");
+              }}
+            >
+              {`1. Papan Kanban & Kapsul (${data.tasks.length})`}
+            </Button>
+            <Button
+              variant={tab === "specs" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("specs");
+              }}
+            >
+              {`2. Living PRD/SRS & ADR (${data.adrs.length})`}
+            </Button>
+            <Button
+              variant={tab === "mcp" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("mcp");
+              }}
+            >
+              {`3. MCP API Keys & Mockup FigCraft (${data.apiKeys.length})`}
+            </Button>
+            <Button
+              variant={tab === "team" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("team");
+              }}
+            >
+              {`4. Tim & PROGRESS.md (${data.members.length})`}
+            </Button>
+          </div>
+
+          {tab === "kanban" && <KanbanBoardPanel workbench={data} />}
+          {tab === "specs" && <AdrSpecPanel workbench={data} />}
+          {tab === "mcp" && <McpMockupPanel workbench={data} />}
+          {tab === "team" && <TeamProgressPanel workbench={data} />}
+        </div>
+      )}
+    </QueryView>
+  );
+}
+
+export function ProjectsPage() {
+  const { api } = useServices();
+  const [creating, setCreating] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const projectsQuery = useQuery(queryFor(api, endpoints.projects.list, {}));
+
+  return (
+    <div className="stack">
+      <div className="page-header">
+        <div>
+          <h1>Mini Kanban & Living ADR Workbench</h1>
+          <p className="quiet">
+            Kendalikan spesifikasi PRD/SRS, dampak perubahan ADR, rancangan
+            FigCraft, dan eksekusi AI agent melalui MCP API Key.
+          </p>
+        </div>
+        <Button
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
+          Proyek Baru
+        </Button>
+      </div>
+
+      <QueryView query={projectsQuery} loading="Memuat daftar proyek...">
+        {({ data: projects }) => {
+          const activeId = selectedId ?? projects[0]?.id ?? null;
+          if (projects.length === 0 || activeId === null) {
+            return (
+              <div className="panel state">
+                <h2>Belum ada proyek terdaftar</h2>
+                <p className="quiet">
+                  Buat proyek pertama untuk menyiapkan dokumen PRD/SRS, papan
+                  Kanban Scrum, dan kunci MCP bagi AI agent Anda.
+                </p>
+                <Button
+                  onClick={() => {
+                    setCreating(true);
+                  }}
+                >
+                  Buat Proyek Pertama
+                </Button>
+              </div>
+            );
+          }
+
+          return (
+            <div className="stack">
+              {projects.length > 1 && (
+                <div className="row">
+                  {projects.map((proj) => (
+                    <Button
+                      key={proj.id}
+                      variant={proj.id === activeId ? "primary" : "quiet"}
+                      onClick={() => {
+                        setSelectedId(proj.id);
+                      }}
+                    >
+                      {`${proj.code} · ${proj.name}`}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <WorkbenchView projectId={activeId} />
+            </div>
+          );
+        }}
+      </QueryView>
+
+      {creating && (
+        <CreateProjectDialog
+          onCreated={(id) => {
+            setSelectedId(id);
+          }}
+          onClose={() => {
+            setCreating(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}

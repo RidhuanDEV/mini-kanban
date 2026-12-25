@@ -1,0 +1,749 @@
+package kanban
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"minikanban/backend/internal/fault"
+)
+
+const (
+	MaxCapsuleBytes = 32768
+	DefaultLeaseTTL = 30 * time.Minute
+	keyAlphabet     = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+)
+
+var (
+	projectCodePattern = regexp.MustCompile(`^[A-Z0-9-]{2,20}$`)
+	docSlugPattern     = regexp.MustCompile(`^[a-z0-9-]{2,80}$`)
+	frCodePattern      = regexp.MustCompile(`^FR-[A-Z0-9]+-[0-9]{3,4}$`)
+	mockCodePattern    = regexp.MustCompile(`^MOCK-[0-9]{3,4}$`)
+	commitSHAPattern   = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
+)
+
+type Service struct {
+	Repo   Repository
+	Pepper []byte
+}
+
+func NewService(repo Repository, pepper []byte) *Service {
+	if repo == nil {
+		repo = NewMemoryRepository()
+	}
+	return &Service{Repo: repo, Pepper: pepper}
+}
+
+func (s *Service) ListProjects(ctx context.Context, ownerUserID string) ([]Project, error) {
+	return s.Repo.ListProjects(ctx, ownerUserID)
+}
+
+func (s *Service) CreateProject(ctx context.Context, ownerUserID string, in CreateProjectInput) (Project, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Name = strings.TrimSpace(in.Name)
+	in.Description = strings.TrimSpace(in.Description)
+	if !projectCodePattern.MatchString(in.Code) {
+		return Project{}, fault.New(fault.Invalid, "Project code must be 2-20 uppercase letters, digits, or hyphens")
+	}
+	if in.Name == "" || len(in.Name) > 140 {
+		return Project{}, fault.New(fault.Invalid, "Project name must be 1-140 characters")
+	}
+	if in.WipLimit == 0 {
+		in.WipLimit = 3
+	}
+	if in.WipLimit < 1 || in.WipLimit > 50 {
+		return Project{}, fault.New(fault.Invalid, "WIP limit must be between 1 and 50")
+	}
+	return s.Repo.CreateProject(ctx, ownerUserID, in)
+}
+
+func (s *Service) requireRole(ctx context.Context, userID string, projectID string, allowed ...string) (ProjectWorkbench, string, error) {
+	wb, err := s.Repo.GetWorkbench(ctx, userID, projectID)
+	if err != nil {
+		return ProjectWorkbench{}, "", err
+	}
+	if !slices.Contains(allowed, wb.ViewerRole) {
+		return ProjectWorkbench{}, "", fault.New(fault.Forbidden, "Insufficient project role for this action")
+	}
+	return wb, wb.ViewerRole, nil
+}
+
+func (s *Service) GetWorkbench(ctx context.Context, userID string, projectID string) (ProjectWorkbench, error) {
+	return s.Repo.GetWorkbench(ctx, userID, projectID)
+}
+
+func (s *Service) AddProjectMember(ctx context.Context, actorUserID string, projectID string, email string, memberRole string) (ProjectMember, error) {
+	if _, _, err := s.requireRole(ctx, actorUserID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
+		return ProjectMember{}, err
+	}
+	cleanEmail := strings.ToLower(strings.TrimSpace(email))
+	if cleanEmail == "" || !strings.Contains(cleanEmail, "@") || len(cleanEmail) > 254 {
+		return ProjectMember{}, fault.New(fault.Invalid, "Valid member email is required")
+	}
+	role := strings.ToUpper(strings.TrimSpace(memberRole))
+	if role != MemberRoleAdmin && role != MemberRoleMember && role != MemberRoleViewer {
+		return ProjectMember{}, fault.New(fault.Invalid, "memberRole must be ADMIN, MEMBER, or VIEWER")
+	}
+	return s.Repo.AddProjectMember(ctx, projectID, cleanEmail, role)
+}
+
+func (s *Service) RemoveProjectMember(ctx context.Context, actorUserID string, projectID string, targetUserID string) error {
+	wb, actorRole, err := s.requireRole(ctx, actorUserID, projectID, MemberRoleOwner, MemberRoleAdmin)
+	if err != nil {
+		return err
+	}
+	if actorRole == MemberRoleAdmin {
+		for _, m := range wb.Members {
+			if m.UserID == targetUserID && m.MemberRole == MemberRoleOwner {
+				return fault.New(fault.Forbidden, "ADMIN cannot remove an OWNER")
+			}
+		}
+	}
+	return s.Repo.RemoveProjectMember(ctx, projectID, targetUserID)
+}
+
+func (s *Service) UpsertDocument(ctx context.Context, userID string, projectID string, in UpsertDocInput) (SpecDocument, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return SpecDocument{}, err
+	}
+	return s.upsertDocumentForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertDocumentForProject(ctx context.Context, projectID string, in UpsertDocInput) (SpecDocument, error) {
+	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
+	in.Title = strings.TrimSpace(in.Title)
+	in.ChangeSummary = strings.TrimSpace(in.ChangeSummary)
+	if !docSlugPattern.MatchString(in.Slug) {
+		return SpecDocument{}, fault.New(fault.Invalid, "Document slug must match [a-z0-9-]{2,80}")
+	}
+	if in.DocType != "PRD" && in.DocType != "SRS" && in.DocType != "OVERVIEW" {
+		return SpecDocument{}, fault.New(fault.Invalid, "docType must be PRD, SRS, or OVERVIEW")
+	}
+	if in.Title == "" || len(in.Title) > 200 || strings.TrimSpace(in.ContentMd) == "" {
+		return SpecDocument{}, fault.New(fault.Invalid, "Document title and contentMd are required")
+	}
+	if in.ChangeSummary == "" {
+		in.ChangeSummary = "Updated specification"
+	}
+	return s.Repo.UpsertDocument(ctx, projectID, in)
+}
+
+func (s *Service) UpsertRequirement(ctx context.Context, userID string, projectID string, in UpsertRequirementInput) (RequirementNode, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return RequirementNode{}, err
+	}
+	return s.upsertRequirementForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertRequirementForProject(ctx context.Context, projectID string, in UpsertRequirementInput) (RequirementNode, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Title = strings.TrimSpace(in.Title)
+	in.GherkinAc = strings.TrimSpace(in.GherkinAc)
+	if !frCodePattern.MatchString(in.Code) {
+		return RequirementNode{}, fault.New(fault.Invalid, "Requirement code must match FR-MOD-001")
+	}
+	if in.Priority != "P0" && in.Priority != "P1" && in.Priority != "P2" {
+		return RequirementNode{}, fault.New(fault.Invalid, "Priority must be P0, P1, or P2")
+	}
+	if in.Title == "" || in.GherkinAc == "" {
+		return RequirementNode{}, fault.New(fault.Invalid, "Requirement title and Gherkin acceptance criteria are required")
+	}
+	return s.Repo.UpsertRequirement(ctx, projectID, in)
+}
+
+func (s *Service) UpsertMockup(ctx context.Context, userID string, projectID string, in UpsertMockupInput) (MockupArtifact, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return MockupArtifact{}, err
+	}
+	return s.upsertMockupForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertMockupForProject(ctx context.Context, projectID string, in UpsertMockupInput) (MockupArtifact, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Title = strings.TrimSpace(in.Title)
+	in.FigcraftPath = strings.TrimSpace(in.FigcraftPath)
+	in.FigcraftPage = strings.TrimSpace(in.FigcraftPage)
+	in.FigcraftNodeID = strings.TrimSpace(in.FigcraftNodeID)
+	in.ExternalURL = strings.TrimSpace(in.ExternalURL)
+	if !mockCodePattern.MatchString(in.Code) {
+		return MockupArtifact{}, fault.New(fault.Invalid, "Mockup code must match MOCK-001")
+	}
+	if in.AssetKind == "" {
+		in.AssetKind = "FIGCRAFT_LOCAL"
+	}
+	if in.AssetKind != "FIGCRAFT_LOCAL" && in.AssetKind != "FIGCRAFT_SNAPSHOT_DB" && in.AssetKind != "EXTERNAL_FIGMA" {
+		return MockupArtifact{}, fault.New(fault.Invalid, "Invalid mockup assetKind")
+	}
+	if in.Title == "" {
+		return MockupArtifact{}, fault.New(fault.Invalid, "Mockup title is required")
+	}
+	if strings.ContainsRune(in.FigcraftPath, '\x00') {
+		return MockupArtifact{}, fault.New(fault.Invalid, "figcraftPath must not contain null bytes")
+	}
+	if in.ExternalURL != "" {
+		parsed, err := url.Parse(in.ExternalURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return MockupArtifact{}, fault.New(fault.Invalid, "externalUrl must be an http or https URL")
+		}
+	}
+	if in.UIStateContract == nil {
+		in.UIStateContract = map[string]string{}
+	}
+	return s.Repo.UpsertMockup(ctx, projectID, in)
+}
+
+func (s *Service) CreateADR(ctx context.Context, userID string, projectID string, in CreateADRInput) (ADR, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return ADR{}, err
+	}
+	return s.createADRForProject(ctx, projectID, in)
+}
+
+func (s *Service) createADRForProject(ctx context.Context, projectID string, in CreateADRInput) (ADR, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	in.ContextMd = strings.TrimSpace(in.ContextMd)
+	in.DecisionMd = strings.TrimSpace(in.DecisionMd)
+	in.ConsequencesMd = strings.TrimSpace(in.ConsequencesMd)
+	if in.Status == "" {
+		in.Status = "PROPOSED"
+	}
+	if in.Status != "DRAFT" && in.Status != "PROPOSED" {
+		return ADR{}, fault.New(fault.Invalid, "Initial ADR status must be DRAFT or PROPOSED")
+	}
+	if in.Title == "" || in.ContextMd == "" || in.DecisionMd == "" || in.ConsequencesMd == "" {
+		return ADR{}, fault.New(fault.Invalid, "ADR title, context, decision, and consequences are required")
+	}
+	if len(in.OptionsConsidered) < 2 {
+		return ADR{}, fault.New(fault.Invalid, "ADR must document at least 2 optionsConsidered")
+	}
+	return s.Repo.CreateADR(ctx, projectID, in)
+}
+
+func (s *Service) PreviewADRImpact(ctx context.Context, ownerUserID string, projectID string, adrID string) (ADRImpactPreview, error) {
+	wb, err := s.Repo.GetWorkbench(ctx, ownerUserID, projectID)
+	if err != nil {
+		return ADRImpactPreview{}, err
+	}
+	return previewImpactFromWorkbench(wb, adrID)
+}
+
+func previewImpactFromWorkbench(wb ProjectWorkbench, adrID string) (ADRImpactPreview, error) {
+	var target *ADR
+	for i := range wb.ADRs {
+		if wb.ADRs[i].ID == adrID || wb.ADRs[i].Code == adrID {
+			target = &wb.ADRs[i]
+			break
+		}
+	}
+	if target == nil {
+		return ADRImpactPreview{}, fault.New(fault.Missing, "ADR not found")
+	}
+	if target.SupersedesAdrID == "" {
+		return ADRImpactPreview{NewADRCode: target.Code, TouchedFiles: []string{}, ImpactedTasks: []ImpactTaskItem{}}, nil
+	}
+	var oldADR *ADR
+	for i := range wb.ADRs {
+		if wb.ADRs[i].ID == target.SupersedesAdrID {
+			oldADR = &wb.ADRs[i]
+			break
+		}
+	}
+	if oldADR == nil {
+		return ADRImpactPreview{}, fault.New(fault.Missing, "Superseded ADR not found")
+	}
+	return computeImpactPreview(*target, *oldADR, wb.Tasks), nil
+}
+
+func (s *Service) AcceptADR(ctx context.Context, userID string, projectID string, adrID string, idempotencyKey string) (ADRAcceptOutcome, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
+		return ADRAcceptOutcome{}, err
+	}
+	return s.Repo.AcceptADRAndApplyImpact(ctx, projectID, adrID, userID, idempotencyKey, "owner", "")
+}
+
+func (s *Service) CreateTask(ctx context.Context, userID string, projectID string, in CreateTaskInput) (Task, error) {
+	wb, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.createTaskValidated(ctx, wb, in, "owner", "")
+}
+
+func resolveAssignee(wb ProjectWorkbench, userID string, label string) (string, string, error) {
+	uid := strings.TrimSpace(userID)
+	lbl := strings.TrimSpace(label)
+	if len(lbl) > 120 {
+		return "", "", fault.New(fault.Invalid, "assigneeLabel must be at most 120 characters")
+	}
+	if uid != "" {
+		for _, m := range wb.Members {
+			if m.UserID == uid {
+				if lbl == "" {
+					lbl = m.Email
+				}
+				return uid, lbl, nil
+			}
+		}
+		return "", "", fault.New(fault.Invalid, "Assignee must be a member of this project")
+	}
+	if lbl != "" {
+		for _, m := range wb.Members {
+			if m.Email != "" && strings.EqualFold(m.Email, lbl) {
+				return m.UserID, m.Email, nil
+			}
+		}
+	}
+	return "", lbl, nil
+}
+
+func (s *Service) createTaskValidated(ctx context.Context, wb ProjectWorkbench, in CreateTaskInput, actorLabel string, apiKeyPrefix string) (Task, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || len(in.Title) > 240 {
+		return Task{}, fault.New(fault.Invalid, "Task title must be 1-240 characters")
+	}
+	if in.TaskType == "" {
+		in.TaskType = "FEATURE"
+	}
+	if !slices.Contains([]string{"FEATURE", "BUG", "REFACTOR", "DESIGN", "CHORE"}, in.TaskType) {
+		return Task{}, fault.New(fault.Invalid, "Invalid taskType")
+	}
+	if in.Priority == "" {
+		in.Priority = "P1"
+	}
+	if !slices.Contains([]string{"P0", "P1", "P2"}, in.Priority) {
+		return Task{}, fault.New(fault.Invalid, "Priority must be P0, P1, or P2")
+	}
+	if in.Status == "" {
+		in.Status = "BACKLOG"
+	}
+	if !slices.Contains([]string{"BACKLOG", "READY"}, in.Status) {
+		return Task{}, fault.New(fault.Invalid, "Initial status must be BACKLOG or READY")
+	}
+	if in.Status == "READY" && strings.TrimSpace(in.AcceptanceCriteriaMd) == "" && len(in.FrCodes) == 0 {
+		return Task{}, fault.New(fault.Invalid, "Definition of Ready requires acceptance criteria or a linked FR-* code")
+	}
+	for _, code := range in.AdrCodes {
+		for _, a := range wb.ADRs {
+			if a.Code == code && a.Status == "SUPERSEDED" {
+				return Task{}, fault.New(fault.Invalid, fmt.Sprintf("Cannot bind new task to SUPERSEDED ADR %s", code))
+			}
+		}
+	}
+	uid, lbl, err := resolveAssignee(wb, in.AssigneeUserID, in.AssigneeLabel)
+	if err != nil {
+		return Task{}, err
+	}
+	in.AssigneeUserID = uid
+	in.AssigneeLabel = lbl
+	return s.Repo.CreateTask(ctx, wb.Project.ID, in, actorLabel, apiKeyPrefix)
+}
+
+func (s *Service) TransitionTask(ctx context.Context, userID string, projectID string, taskID string, in TransitionTaskInput) (Task, error) {
+	wb, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember)
+	if err != nil {
+		return Task{}, err
+	}
+	if !slices.Contains([]string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}, in.Status) {
+		return Task{}, fault.New(fault.Invalid, "Invalid target status")
+	}
+	if !in.ClearAssignee && (in.AssigneeUserID != "" || in.AssigneeLabel != "") {
+		uid, lbl, rErr := resolveAssignee(wb, in.AssigneeUserID, in.AssigneeLabel)
+		if rErr != nil {
+			return Task{}, rErr
+		}
+		in.AssigneeUserID = uid
+		in.AssigneeLabel = lbl
+	}
+	if in.ActorLabel == "" {
+		in.ActorLabel = "owner"
+	}
+	return s.Repo.TransitionTask(ctx, projectID, taskID, in)
+}
+
+func (s *Service) GetTaskCapsule(ctx context.Context, ownerUserID string, projectID string, taskCodeOrID string) (TaskCapsule, error) {
+	wb, err := s.Repo.GetWorkbench(ctx, ownerUserID, projectID)
+	if err != nil {
+		return TaskCapsule{}, err
+	}
+	return buildCapsuleFromWorkbench(wb, taskCodeOrID)
+}
+
+func buildCapsuleFromWorkbench(wb ProjectWorkbench, taskCodeOrID string) (TaskCapsule, error) {
+	var target *Task
+	upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
+	for i := range wb.Tasks {
+		if wb.Tasks[i].ID == taskCodeOrID || wb.Tasks[i].Code == upper {
+			target = &wb.Tasks[i]
+			break
+		}
+	}
+	if target == nil {
+		return TaskCapsule{}, fault.New(fault.Missing, "Task not found")
+	}
+	activeADRs := []ADR{}
+	excluded := []string{}
+	for _, a := range wb.ADRs {
+		linked := len(target.AdrCodes) == 0 || slices.Contains(target.AdrCodes, a.Code)
+		if a.Status == "ACCEPTED" && linked {
+			activeADRs = append(activeADRs, a)
+		} else if a.Status == "SUPERSEDED" || a.Status == "DEPRECATED" {
+			excluded = append(excluded, a.Code)
+		}
+	}
+	reqs := []RequirementNode{}
+	for _, r := range wb.Requirements {
+		if slices.Contains(target.FrCodes, r.Code) {
+			reqs = append(reqs, r)
+		}
+	}
+	mockups := []MockupArtifact{}
+	for _, mk := range wb.Mockups {
+		if slices.Contains(target.MockupCodes, mk.Code) {
+			mockups = append(mockups, mk)
+		}
+	}
+	capsule := TaskCapsule{
+		Task:                   *target,
+		ActiveADRs:             activeADRs,
+		ExcludedSupersededADRs: excluded,
+		Requirements:           reqs,
+		Mockups:                mockups,
+	}
+	raw, _ := json.Marshal(capsule)
+	if len(raw) > MaxCapsuleBytes {
+		for i := range capsule.ActiveADRs {
+			if len(capsule.ActiveADRs[i].ContextMd) > 600 {
+				capsule.ActiveADRs[i].ContextMd = capsule.ActiveADRs[i].ContextMd[:600] + " ...[truncated — call read_spec_document]"
+			}
+		}
+		raw, _ = json.Marshal(capsule)
+	}
+	capsule.PayloadBytes = len(raw)
+	return capsule, nil
+}
+
+func (s *Service) CreateAPIKey(ctx context.Context, userID string, projectID string, name string, scopes []string, expiresInDays int) (CreateAPIKeyResult, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
+		return CreateAPIKeyResult{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return CreateAPIKeyResult{}, fault.New(fault.Invalid, "API key name must be 1-100 characters")
+	}
+	if len(scopes) == 0 {
+		return CreateAPIKeyResult{}, fault.New(fault.Invalid, "Select at least one scope")
+	}
+	cleanScopes := dedupStrings(scopes)
+	for _, sc := range cleanScopes {
+		if _, ok := AllowedScopes[sc]; !ok {
+			return CreateAPIKeyResult{}, fault.New(fault.Invalid, "Unknown MCP scope: "+sc)
+		}
+	}
+	prefixRand, err := randomAlphaNum(8)
+	if err != nil {
+		return CreateAPIKeyResult{}, fault.New(fault.Internal, "CSPRNG failure")
+	}
+	secretRand, err := randomAlphaNum(32)
+	if err != nil {
+		return CreateAPIKeyResult{}, fault.New(fault.Internal, "CSPRNG failure")
+	}
+	prefix := "mk_live_" + prefixRand
+	plaintext := prefix + "_" + secretRand
+	hash := s.hashAPIKey(plaintext)
+	var exp *time.Time
+	if expiresInDays > 0 {
+		if expiresInDays > 3650 {
+			return CreateAPIKeyResult{}, fault.New(fault.Invalid, "Expiration cannot exceed 3650 days")
+		}
+		t := time.Now().UTC().Add(time.Duration(expiresInDays) * 24 * time.Hour)
+		exp = &t
+	}
+	view, err := s.Repo.CreateAPIKey(ctx, projectID, userID, name, prefix, hash, cleanScopes, exp)
+	if err != nil {
+		return CreateAPIKeyResult{}, err
+	}
+	return CreateAPIKeyResult{Key: view, PlaintextKey: plaintext}, nil
+}
+
+func (s *Service) RevokeAPIKey(ctx context.Context, userID string, projectID string, keyID string) error {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
+		return err
+	}
+	return s.Repo.RevokeAPIKey(ctx, projectID, keyID)
+}
+
+func (s *Service) SyncGitCommits(ctx context.Context, projectID string, commits []GitCommitInput, actorLabel string, apiKeyPrefix string) (GitSyncResult, error) {
+	if len(commits) == 0 || len(commits) > 50 {
+		return GitSyncResult{}, fault.New(fault.Invalid, "commits must contain between 1 and 50 entries")
+	}
+	for i := range commits {
+		sha := strings.TrimSpace(commits[i].SHA)
+		if !commitSHAPattern.MatchString(sha) {
+			return GitSyncResult{}, fault.New(fault.Invalid, "Each commit sha must be 7-64 hexadecimal characters")
+		}
+		commits[i].SHA = strings.ToLower(sha)
+		commits[i].Author = strings.TrimSpace(commits[i].Author)
+		if len(commits[i].Author) > 120 {
+			return GitSyncResult{}, fault.New(fault.Invalid, "Commit author must be at most 120 characters")
+		}
+		commits[i].Message = strings.TrimSpace(commits[i].Message)
+		if commits[i].Message == "" || len(commits[i].Message) > 1000 {
+			return GitSyncResult{}, fault.New(fault.Invalid, "Commit message must be 1-1000 characters")
+		}
+		if len(commits[i].ChangedFiles) > 100 {
+			return GitSyncResult{}, fault.New(fault.Invalid, "changedFiles must contain at most 100 entries per commit")
+		}
+		for _, f := range commits[i].ChangedFiles {
+			if err := validateRepoRelativePath(f); err != nil {
+				return GitSyncResult{}, err
+			}
+		}
+	}
+	return s.Repo.SyncGitCommits(ctx, projectID, commits, actorLabel, apiKeyPrefix)
+}
+
+func validateRepoRelativePath(f string) error {
+	if strings.ContainsRune(f, '\x00') {
+		return fault.New(fault.Invalid, "File path must not contain null bytes")
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(f), "\\", "/")
+	if norm == "" {
+		return fault.New(fault.Invalid, "File path must not be empty")
+	}
+	cleaned := path.Clean(norm)
+	if path.IsAbs(cleaned) || strings.HasPrefix(cleaned, "../") || cleaned == ".." || strings.Contains(cleaned, ":") {
+		return fault.New(fault.Invalid, "File paths must be relative repository paths without .. traversal")
+	}
+	return nil
+}
+
+func (s *Service) ExportProgressMarkdown(ctx context.Context, userID string, projectID string) (ProgressMarkdownResult, error) {
+	wb, err := s.Repo.GetWorkbench(ctx, userID, projectID)
+	if err != nil {
+		return ProgressMarkdownResult{}, err
+	}
+	return buildProgressMarkdown(wb), nil
+}
+
+func (s *Service) exportProgressMarkdownForProject(ctx context.Context, projectID string) (ProgressMarkdownResult, error) {
+	wb, err := s.Repo.GetWorkbenchForProject(ctx, projectID)
+	if err != nil {
+		return ProgressMarkdownResult{}, err
+	}
+	return buildProgressMarkdown(wb), nil
+}
+
+func buildProgressMarkdown(wb ProjectWorkbench) ProgressMarkdownResult {
+	now := time.Now().UTC()
+	counts := map[string]int{
+		"BACKLOG":     0,
+		"READY":       0,
+		"IN_PROGRESS": 0,
+		"BLOCKED":     0,
+		"IN_REVIEW":   0,
+		"DONE":        0,
+		"CANCELLED":   0,
+	}
+	for _, t := range wb.Tasks {
+		counts[t.Status]++
+	}
+	activeADRs := []ADR{}
+	for _, a := range wb.ADRs {
+		if a.Status == "ACCEPTED" {
+			activeADRs = append(activeADRs, a)
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# PROGRESS — %s (%s)\n\n", wb.Project.Name, wb.Project.Code)
+	fmt.Fprintf(&b, "> Generated: %s\n", now.Format(time.RFC3339))
+	fmt.Fprintf(&b, "> Sumber kebenaran: Mini Kanban (zero API keys/secrets exported)\n\n")
+
+	b.WriteString("## Ringkasan Status\n\n")
+	fmt.Fprintf(&b, "| BACKLOG | READY | IN_PROGRESS | BLOCKED | IN_REVIEW | DONE | CANCELLED |\n")
+	fmt.Fprintf(&b, "| --- | --- | --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(&b, "| %d | %d | %d | %d | %d | %d | %d |\n\n",
+		counts["BACKLOG"], counts["READY"], counts["IN_PROGRESS"], counts["BLOCKED"], counts["IN_REVIEW"], counts["DONE"], counts["CANCELLED"])
+
+	b.WriteString("## Anggota Proyek\n\n")
+	if len(wb.Members) == 0 {
+		b.WriteString("- Belum ada anggota tercatat.\n")
+	} else {
+		for _, m := range wb.Members {
+			label := m.Email
+			if label == "" {
+				label = m.UserID
+			}
+			fmt.Fprintf(&b, "- `%s` — **%s**\n", label, m.MemberRole)
+		}
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## ADR Aktif (ACCEPTED)\n\n")
+	if len(activeADRs) == 0 {
+		b.WriteString("- Belum ada ADR yang berstatus ACCEPTED.\n")
+	} else {
+		for _, a := range activeADRs {
+			fmt.Fprintf(&b, "- **%s**: %s\n", a.Code, a.Title)
+		}
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## Papan Tugas Aktif\n\n")
+	if len(wb.Tasks) == 0 {
+		b.WriteString("- Belum ada tugas.\n")
+	} else {
+		b.WriteString("| Kode | Status | Tipe | Assignee | Judul | ADR | Commit |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+		for _, t := range wb.Tasks {
+			assignee := t.AssigneeLabel
+			if assignee == "" {
+				assignee = "-"
+			}
+			adrList := "-"
+			if len(t.AdrCodes) > 0 {
+				adrList = strings.Join(t.AdrCodes, ", ")
+			}
+			sha := "-"
+			if t.GitCommitSha != "" {
+				sha = t.GitCommitSha[:min(7, len(t.GitCommitSha))]
+			}
+			title := strings.ReplaceAll(t.Title, "|", "/")
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | `%s` |\n",
+				t.Code, t.Status, t.TaskType, assignee, title, adrList, sha)
+		}
+	}
+	b.WriteString("\n")
+
+	return ProgressMarkdownResult{
+		ProjectCode:    wb.Project.Code,
+		Markdown:       b.String(),
+		GeneratedAt:    now,
+		ActiveADRCount: len(activeADRs),
+		TaskCounts:     counts,
+	}
+}
+
+func (s *Service) AuthenticateAPIKey(ctx context.Context, authHeader string) (*APIKeyView, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	parts := strings.Split(raw, "_")
+	if len(parts) != 4 || parts[0] != "mk" || parts[1] != "live" || len(parts[2]) != 8 || len(parts[3]) < 16 {
+		return nil, fault.New(fault.Unauthorized, "Malformed MCP API key")
+	}
+	prefix := "mk_live_" + parts[2]
+	stored, err := s.Repo.FindAPIKeyByPrefix(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	if stored.View.RevokedAt != nil {
+		return nil, fault.New(fault.Unauthorized, "API_KEY_REVOKED")
+	}
+	if stored.View.ExpiresAt != nil && !stored.View.ExpiresAt.After(now) {
+		return nil, fault.New(fault.Unauthorized, "API_KEY_EXPIRED")
+	}
+	expectedBytes, decErr := hex.DecodeString(stored.SecretHash)
+	candidateBytes, _ := hex.DecodeString(s.hashAPIKey(raw))
+	if decErr != nil || !hmac.Equal(expectedBytes, candidateBytes) {
+		return nil, fault.New(fault.Unauthorized, "Invalid MCP API key")
+	}
+	_ = s.Repo.TouchAPIKeyUsage(ctx, stored.View.ID, now)
+	return &stored.View, nil
+}
+
+func (s *Service) hashAPIKey(raw string) string {
+	mac := hmac.New(sha256.New, s.Pepper)
+	_, _ = mac.Write([]byte(raw))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func randomAlphaNum(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	out := make([]byte, n)
+	for i, b := range buf {
+		out[i] = keyAlphabet[int(b)%len(keyAlphabet)]
+	}
+	return string(out), nil
+}
+
+func computeImpactPreview(newADR ADR, oldADR ADR, tasks []Task) ADRImpactPreview {
+	preview := ADRImpactPreview{
+		NewADRCode:    newADR.Code,
+		OldADRCode:    oldADR.Code,
+		TouchedFiles:  []string{},
+		ImpactedTasks: []ImpactTaskItem{},
+	}
+	files := map[string]struct{}{}
+	for _, t := range tasks {
+		if !slices.Contains(t.AdrCodes, oldADR.Code) {
+			continue
+		}
+		action := "NONE"
+		switch t.Status {
+		case "DONE", "IN_REVIEW":
+			preview.RefactorToSpawn++
+			action = "AUTO_SPAWN_REFACTOR_TO_BACKLOG"
+		case "IN_PROGRESS":
+			preview.WipToBlock++
+			action = "BLOCK_ACTIVE_WIP"
+		case "BACKLOG", "READY":
+			preview.ReadyToRelink++
+			action = "RELINK_TO_NEW_ADR"
+		}
+		for _, f := range t.TouchedFiles {
+			if _, seen := files[f]; !seen {
+				files[f] = struct{}{}
+				preview.TouchedFiles = append(preview.TouchedFiles, f)
+			}
+		}
+		preview.ImpactedTasks = append(preview.ImpactedTasks, ImpactTaskItem{
+			TaskCode:     t.Code,
+			Title:        t.Title,
+			PriorStatus:  t.Status,
+			PlannedAct:   action,
+			TouchedFiles: append([]string{}, t.TouchedFiles...),
+		})
+	}
+	return preview
+}
+
+func dedupStrings(items []string) []string {
+	seen := map[string]struct{}{}
+	out := []string{}
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; !ok {
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func replaceCode(codes []string, oldCode string, newCode string) []string {
+	out := make([]string, 0, len(codes))
+	for _, c := range codes {
+		if c == oldCode {
+			out = append(out, newCode)
+		} else {
+			out = append(out, c)
+		}
+	}
+	return dedupStrings(out)
+}

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "template": "golang",
+  "deployment": "modular-monolith",
+  "databaseProvider": "postgresql",
+  "features": [
+    "auth",
+    "rbac",
+    "audit"
+  ],
+  "source": {
+    "repository": "https://github.com/RidhuanDEV/golang-backend.git",
+    "commit": "cb904fdef417145ed14bb2ec6ae6da5bc93fcf14",
+    "dirty": false
+  }
+}

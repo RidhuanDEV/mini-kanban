@@ -1,0 +1,6 @@
+{
+  "kanbanRoot": "C:\\path\\to\\mini-kanban",
+  "backupDir": "%LOCALAPPDATA%\\MiniKanban\\backups\\db",
+  "projectCode": "MK-CORE",
+  "progressFile": "docs/PROGRESS.md"
+}

@@ -1,0 +1,284 @@
+import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { afterEach, describe, expect, it } from "vitest";
+import { fakeBackend, ID, ME, ok, refused } from "@/core/test/backend";
+import { createAppRouter } from "./router";
+import { createServices } from "./services";
+
+const admin = { id: ID, name: "admin", permissions: [] };
+const user = { id: ID, email: ME.email, roleId: ID, role: admin };
+const meta = {
+  page: 1,
+  limit: 10,
+  totalItems: 1,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPrevPage: false,
+};
+
+function open(path: string, routes: Parameters<typeof fakeBackend>[0] = {}) {
+  const backend = fakeBackend({
+    "POST /api/auth/login": () => ok({ token: "fresh" }),
+    "GET /api/auth/me": () => ok(ME),
+    "GET /api/users": () => ok([user], meta),
+    "GET /api/roles": () => ok([admin]),
+    "GET /api/projects": () => ok([]),
+    ...routes,
+  });
+  const services = createServices(backend.session, backend.api);
+  const history = createMemoryHistory({ initialEntries: [path] });
+  const router = createAppRouter(services, history);
+  render(<RouterProvider router={router} />);
+  return { ...backend, router };
+}
+
+/** Colors need a real browser, so contrast is not checked here. */
+async function accessibilityProblems(): Promise<string[]> {
+  const options = { rules: { "color-contrast": { enabled: false } } };
+  const { violations } = await axe.run(document.body, options);
+  return violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html ?? ""}`);
+}
+
+afterEach(cleanup);
+
+describe("app", () => {
+  it("asks a visitor to sign in, then returns to the requested page", async () => {
+    const { router } = open("/users");
+    await userEvent.type(await screen.findByLabelText("Email"), ME.email);
+    await userEvent.type(screen.getByLabelText("Password"), "secret-password");
+    expect(await accessibilityProblems()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Users" })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/users");
+    await screen.findByRole("cell", { name: ME.email });
+    expect(await accessibilityProblems()).toEqual([]);
+  });
+
+  it("shows field errors and sends nothing for invalid input", async () => {
+    const { calls } = open("/login");
+    await userEvent.type(await screen.findByLabelText("Email"), "person");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText(/Enter an email address/)).toBeVisible();
+    expect(screen.getByText("Enter your password")).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Email")).toHaveFocus();
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("shows the server's message when the password is wrong", async () => {
+    open("/login", {
+      "POST /api/auth/login": () => refused(401, "Invalid credentials"),
+    });
+    await userEvent.type(await screen.findByLabelText("Email"), ME.email);
+    await userEvent.type(screen.getByLabelText("Password"), "wrong-password");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Invalid credentials",
+    );
+  });
+
+  it("hides and refuses pages without the permission", async () => {
+    const backend = { ...ME, permissions: [] };
+    const { session, router } = open("/login", {
+      "GET /api/auth/me": () => ok(backend),
+    });
+    session.start("fresh");
+    await router.navigate({ to: "/users" });
+    await screen.findByRole("heading", { name: "You cannot open this page" });
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("adds a role, reports it and reloads the list", async () => {
+    const { session, router, calls } = open("/login", {
+      "POST /api/roles": () => ok({ id: ID }),
+    });
+    session.start("fresh");
+    await router.navigate({ to: "/roles" });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add role" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add role" });
+    expect(await accessibilityProblems()).toEqual([]);
+    await userEvent.type(screen.getByLabelText("Name"), "  Editor ");
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Add role" }).at(-1) ?? dialog,
+    );
+    expect(await screen.findByText("Saved Editor.")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const sent = calls.find((call) => call.method === "POST");
+    expect(sent?.body).toEqual({ name: "Editor" });
+    const reads = calls.filter((call) => call.url === "/api/roles");
+    expect(reads.filter((call) => call.method === "GET")).toHaveLength(2);
+  });
+
+  it("renders Mini Kanban workbench, compiles task capsule without superseded ADRs, and issues scoped MCP API key", async () => {
+    const projectItem = {
+      id: ID,
+      code: "MK-CORE",
+      name: "Mini Kanban Platform",
+      description: "AI MCP Kanban",
+      wipLimit: 3,
+      taskCount: 1,
+      activeAdrs: 1,
+      driftCount: 1,
+    };
+    const taskItem = {
+      id: ID,
+      code: "TASK-40",
+      taskType: "REFACTOR",
+      title: "Migrasi sesi token dari LocalStorage ke HttpOnly Cookie",
+      descriptionMd: "Auto-spawned by ADR-008",
+      acceptanceCriteriaMd: "Use HttpOnly cookie",
+      status: "BACKLOG",
+      priority: "P0",
+      driftStatus: "CLEAN",
+      blockedReason: "",
+      version: 1,
+      claimedByAgent: "",
+      assigneeUserId: ID,
+      assigneeLabel: ME.email,
+      frCodes: ["FR-AUTH-001"],
+      adrCodes: ["ADR-008"],
+      mockupCodes: ["MOCK-001"],
+      touchedFiles: ["frontend/src/auth/sessionClient.ts"],
+      verificationSummary: "",
+      gitCommitSha: "",
+    };
+    const activeAdr = {
+      id: ID,
+      code: "ADR-008",
+      title: "Gunakan Cookie Sesi HttpOnly SameSite=Lax",
+      status: "ACCEPTED",
+      version: 1,
+      supersedesAdrId: "",
+      supersededByAdrId: "",
+      contextMd: "Prevent XSS token theft",
+      optionsConsidered: [
+        { title: "JWT", summary: "Old", chosen: false },
+        { title: "Cookie", summary: "Chosen", chosen: true },
+      ],
+      decisionMd: "HttpOnly cookie",
+      consequencesMd: "Safe session revocation",
+    };
+
+    const { session, router } = open("/login", {
+      "GET /api/projects": () => ok([projectItem]),
+      [`GET /api/projects/${ID}`]: () =>
+        ok({
+          project: projectItem,
+          viewerRole: "OWNER",
+          members: [
+            {
+              projectId: ID,
+              userId: ID,
+              email: ME.email,
+              memberRole: "OWNER",
+            },
+          ],
+          documents: [],
+          requirements: [],
+          adrs: [activeAdr],
+          mockups: [
+            {
+              id: ID,
+              code: "MOCK-001",
+              title: "Kanban Screen",
+              assetKind: "FIGCRAFT_LOCAL",
+              figcraftPath: "./designs/02-Wireframes.figcraft",
+              figcraftPage: "01 Papan Kanban",
+              figcraftNodeId: "19",
+              figcraftUri: "figcraft://node/19",
+              externalUrl: "",
+              uiStateContract: { default: "3 columns" },
+              version: 1,
+            },
+          ],
+          tasks: [taskItem],
+          apiKeys: [],
+          auditLogs: [],
+        }),
+      [`GET /api/projects/${ID}/tasks/TASK-40/capsule`]: () =>
+        ok({
+          task: taskItem,
+          activeAdrs: [activeAdr],
+          excludedSupersededAdrs: ["ADR-002"],
+          requirements: [],
+          mockups: [],
+          payloadBytes: 1840,
+        }),
+      [`GET /api/projects/${ID}/progress-md`]: () =>
+        ok({
+          projectCode: "MK-CORE",
+          markdown: "# PROGRESS — Mini Kanban Platform (MK-CORE)",
+          generatedAt: "2026-12-25T02:00:00Z",
+          activeAdrCount: 1,
+          taskCounts: {
+            BACKLOG: 1,
+            READY: 0,
+            IN_PROGRESS: 0,
+            BLOCKED: 0,
+            IN_REVIEW: 0,
+            DONE: 0,
+            CANCELLED: 0,
+          },
+        }),
+      [`POST /api/projects/${ID}/api-keys`]: () =>
+        ok({
+          key: {
+            id: ID,
+            name: "antigravity-local",
+            keyPrefix: "mk_live_9f3a2c1b",
+            scopes: ["read:specs", "read:tasks", "agent:implement"],
+          },
+          plaintextKey: "mk_live_9f3a2c1b_SecretTokenShownOnce123456789012",
+        }),
+    });
+
+    session.start("fresh");
+    await router.navigate({ to: "/projects" });
+    expect(
+      await screen.findByRole("heading", {
+        name: "Mini Kanban & Living ADR Workbench",
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText("ADR-002")).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /3\. MCP API Keys/ }),
+    );
+    await userEvent.type(
+      await screen.findByLabelText("Nama Agent / Klien MCP"),
+      "antigravity-local",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Buat Scoped API Key" }),
+    );
+    expect(
+      await screen.findByText(
+        "mk_live_9f3a2c1b_SecretTokenShownOnce123456789012",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/"\/api\/mcp"|"http:\/\/.*\/api\/mcp"/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Bearer mk_live_9f3a2c1b_SecretTokenShownOnce123456789012/,
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: /4\. Tim & PROGRESS\.md/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Muat Snapshot PROGRESS.md" }),
+    );
+    expect(
+      await screen.findByText("# PROGRESS — Mini Kanban Platform (MK-CORE)"),
+    ).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+  });
+});

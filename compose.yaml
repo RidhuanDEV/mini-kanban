@@ -1,0 +1,22 @@
+# The whole application behind http://localhost:3000.
+name: mini-kanban-f7cd03df
+include:
+  - path: backend/compose.yaml
+    project_directory: backend
+    env_file: backend/.env
+services:
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://app:8080
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:8080"]
+    depends_on:
+      app: {condition: service_healthy}
+    mem_limit: 128m
+    read_only: true
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

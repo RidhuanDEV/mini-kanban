@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "template": "golang",
+  "frontend": "react",
+  "database": "postgresql",
+  "features": [
+    "auth",
+    "rbac",
+    "audit"
+  ],
+  "deployment": "modular-monolith",
+  "mode": "manual",
+  "port": 8080,
+  "redis": false,
+  "storage": "local",
+  "go-module": "minikanban/backend"
+}
