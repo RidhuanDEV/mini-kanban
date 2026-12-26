@@ -91,15 +91,34 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 	}
 	now := time.Now().UTC()
 	id := uuid.NewString()
+	reqUI := true
+	if in.RequireFigcraftOnUI != nil {
+		reqUI = *in.RequireFigcraftOnUI
+	}
+	dodTpl := append([]string{}, in.DefaultDodTemplate...)
+	if dodTpl == nil {
+		dodTpl = []string{}
+	}
+	labels := append([]string{}, in.CustomLabels...)
+	if labels == nil {
+		labels = []string{}
+	}
 	p := Project{
-		ID:          id,
-		OwnerUserID: ownerUserID,
-		Code:        in.Code,
-		Name:        in.Name,
-		Description: in.Description,
-		WipLimit:    in.WipLimit,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:                  id,
+		OwnerUserID:         ownerUserID,
+		Code:                in.Code,
+		Name:                in.Name,
+		Description:         in.Description,
+		WipLimit:            in.WipLimit,
+		FigcraftDir:         in.FigcraftDir,
+		RequireFigcraftOnUI: reqUI,
+		RepoURL:             in.RepoURL,
+		DefaultBranch:       in.DefaultBranch,
+		DefaultDodTemplate:  dodTpl,
+		LeaseTTLMinutes:     in.LeaseTTLMinutes,
+		CustomLabels:        labels,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	prdID := uuid.NewString()
 	srsID := uuid.NewString()
@@ -161,6 +180,56 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		audits:       []AgentAuditEntry{},
 	}
 	m.projects[id] = st
+	return m.enrichCountsLocked(st), nil
+}
+
+func (m *MemoryRepository) UpdateProjectSettings(_ context.Context, projectID string, in UpdateProjectSettingsInput) (Project, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return Project{}, fault.New(fault.Missing, "Project not found")
+	}
+	if in.UpdateName {
+		st.project.Name = in.Name
+	}
+	if in.UpdateDescription {
+		st.project.Description = in.Description
+	}
+	if in.UpdateWipLimit {
+		st.project.WipLimit = in.WipLimit
+	}
+	if in.UpdateFigcraftDir {
+		st.project.FigcraftDir = in.FigcraftDir
+	}
+	if in.UpdateRequireFigcraftOnUI {
+		st.project.RequireFigcraftOnUI = in.RequireFigcraftOnUI
+	}
+	if in.UpdateRepoURL {
+		st.project.RepoURL = in.RepoURL
+	}
+	if in.UpdateDefaultBranch {
+		st.project.DefaultBranch = in.DefaultBranch
+	}
+	if in.UpdateDefaultDodTemplate {
+		dod := append([]string{}, in.DefaultDodTemplate...)
+		if dod == nil {
+			dod = []string{}
+		}
+		st.project.DefaultDodTemplate = dod
+	}
+	if in.UpdateLeaseTTLMinutes {
+		st.project.LeaseTTLMinutes = in.LeaseTTLMinutes
+	}
+	if in.UpdateCustomLabels {
+		lbl := append([]string{}, in.CustomLabels...)
+		if lbl == nil {
+			lbl = []string{}
+		}
+		st.project.CustomLabels = lbl
+	}
+	st.project.UpdatedAt = time.Now().UTC()
+	m.appendAuditLocked(st, in.APIKeyPrefix, in.ActorLabel, "project.updateSettings", st.project.Code, "UPDATED", "Updated per-project settings")
 	return m.enrichCountsLocked(st), nil
 }
 

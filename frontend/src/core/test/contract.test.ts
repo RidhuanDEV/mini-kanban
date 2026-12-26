@@ -93,6 +93,16 @@ describe("request schemas", () => {
       schema.newTask,
       { title: "Too big", storyPoints: 101 },
     ],
+    [
+      "project settings with lease TTL below 5 minutes",
+      schema.updateProjectSettings,
+      { leaseTtlMinutes: 3 },
+    ],
+    [
+      "project settings with WIP limit above 50",
+      schema.updateProjectSettings,
+      { wipLimit: 51 },
+    ],
   ])("refuses %s", (_case, target, value) => {
     expect(target.safeParse(value).success).toBe(false);
   });

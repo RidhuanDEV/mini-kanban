@@ -18,6 +18,11 @@ import { useProjectEvents } from "./use-project-events";
 
 type ActiveTab = "kanban" | "specs" | "erd" | "scrum" | "mcp" | "team";
 
+const figcraftGateOptions = [
+  { id: "true", name: "Wajib sinkronisasi FigCraft sebelum UI task DONE" },
+  { id: "false", name: "Opsional (proyek non-UI / CLI)" },
+] as const;
+
 function CreateProjectDialog({
   onCreated,
   onClose,
@@ -32,17 +37,28 @@ function CreateProjectDialog({
       code: "MK-CORE",
       name: "",
       description: "",
+      wipLimit: "3",
+      figcraftDir: "",
+      requireFigcraftOnUi: "true",
     },
     validationLogic: validation,
-    onSubmit: ({ value }) =>
-      settled(
+    onSubmit: ({ value }) => {
+      const parsedWip = Number.parseInt(value.wipLimit, 10);
+      const wipLimit =
+        Number.isFinite(parsedWip) && parsedWip >= 1 && parsedWip <= 50
+          ? parsedWip
+          : 3;
+      const figcraftDir = value.figcraftDir.trim();
+      return settled(
         create.mutateAsync(
           {
             body: {
               code: value.code.trim().toUpperCase(),
               name: value.name.trim(),
               description: value.description.trim(),
-              wipLimit: 3,
+              wipLimit,
+              ...(figcraftDir.length > 0 ? { figcraftDir } : {}),
+              requireFigcraftOnUi: value.requireFigcraftOnUi === "true",
             },
           },
           {
@@ -53,7 +69,8 @@ function CreateProjectDialog({
             },
           },
         ),
-      ),
+      );
+    },
   });
 
   return (
@@ -90,6 +107,38 @@ function CreateProjectDialog({
           </form.AppField>
           <form.AppField name="description">
             {(field) => <field.LongText label="Deskripsi Ruang Lingkup" />}
+          </form.AppField>
+          <form.AppField
+            name="wipLimit"
+            validators={{
+              onDynamic: ({ value }) => {
+                const n = Number.parseInt(value, 10);
+                return Number.isFinite(n) && n >= 1 && n <= 50
+                  ? undefined
+                  : { message: "Gunakan angka 1-50" };
+              },
+            }}
+          >
+            {(field) => (
+              <field.Text label="Batas WIP (1-50)" hint="Default: 3" />
+            )}
+          </form.AppField>
+          <form.AppField name="figcraftDir">
+            {(field) => (
+              <field.Text
+                label="Folder FigCraft Khusus Proyek (opsional)"
+                hint="Contoh: designs/shadow-company (tanpa ..)"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="requireFigcraftOnUi">
+            {(field) => (
+              <field.Select
+                label="Aturan Sinkronisasi FigCraft"
+                placeholder="Pilih kebijakan"
+                options={figcraftGateOptions}
+              />
+            )}
           </form.AppField>
         </form.Frame>
       </form.AppForm>

@@ -136,6 +136,16 @@ export const endpoints = {
       data: schema.project,
       changes: ["projects"],
     }),
+    updateSettings: define({
+      method: "PATCH",
+      path: "/api/projects/{id}",
+      access: "session",
+      resource: "projects",
+      body: schema.updateProjectSettings,
+      query: schema.none,
+      data: schema.project,
+      changes: ["projects", "progress"],
+    }),
     overview: define({
       ...reads,
       path: "/api/projects/{id}",

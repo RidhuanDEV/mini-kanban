@@ -119,6 +119,32 @@ export const newProject = z.strictObject({
   name: nameUpTo(LIMITS.projectName),
   description: z.string().trim().max(LIMITS.projectDescription).optional(),
   wipLimit: z.int().min(1).max(50).optional(),
+  figcraftDir: z.string().trim().max(300).optional(),
+  requireFigcraftOnUi: z.boolean().optional(),
+  repoUrl: z.string().trim().max(300).optional(),
+  defaultBranch: z.string().trim().max(80).optional(),
+  defaultDodTemplate: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .optional(),
+  leaseTtlMinutes: z.int().min(5).max(240).optional(),
+  customLabels: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+});
+
+export const updateProjectSettings = z.strictObject({
+  name: nameUpTo(LIMITS.projectName).optional(),
+  description: z.string().trim().max(LIMITS.projectDescription).optional(),
+  wipLimit: z.int().min(1).max(50).optional(),
+  figcraftDir: z.string().trim().max(300).optional(),
+  requireFigcraftOnUi: z.boolean().optional(),
+  repoUrl: z.string().trim().max(300).optional(),
+  defaultBranch: z.string().trim().max(80).optional(),
+  defaultDodTemplate: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .optional(),
+  leaseTtlMinutes: z.int().min(5).max(240).optional(),
+  customLabels: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
 });
 
 export const upsertDoc = z.strictObject({
@@ -408,6 +434,13 @@ export const project = z.object({
   name: z.string(),
   description: z.string(),
   wipLimit: z.int(),
+  figcraftDir: z.string().default(""),
+  requireFigcraftOnUi: z.boolean().default(true),
+  repoUrl: z.string().default(""),
+  defaultBranch: z.string().default("main"),
+  defaultDodTemplate: z.array(z.string()).default([]),
+  leaseTtlMinutes: z.int().default(30),
+  customLabels: z.array(z.string()).default([]),
   taskCount: z.int(),
   activeAdrs: z.int(),
   driftCount: z.int(),

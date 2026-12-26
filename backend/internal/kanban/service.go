@@ -60,6 +60,61 @@ func (s *Service) ListProjects(ctx context.Context, ownerUserID string) ([]Proje
 	return s.Repo.ListProjects(ctx, ownerUserID)
 }
 
+func validateFigcraftDir(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if len(clean) > 300 || strings.ContainsRune(clean, 0) {
+		return "", fault.New(fault.Invalid, "figcraftDir must be <= 300 chars and free of NUL bytes")
+	}
+	normalized := strings.ReplaceAll(clean, "\\", "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return "", fault.New(fault.Invalid, "figcraftDir must not contain path traversal (..)")
+		}
+	}
+	return clean, nil
+}
+
+func validateRepoURL(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if len(clean) > 300 || strings.ContainsAny(clean, "\r\n\x00") {
+		return "", fault.New(fault.Invalid, "repoUrl must be <= 300 chars")
+	}
+	lower := strings.ToLower(clean)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "git@") {
+		return "", fault.New(fault.Invalid, "repoUrl must start with https://, http://, or git@")
+	}
+	return clean, nil
+}
+
+func sanitizeStringList(items []string, maxItems int, maxLen int, fieldName string) ([]string, error) {
+	out := make([]string, 0, len(items))
+	seen := map[string]struct{}{}
+	for _, raw := range items {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			continue
+		}
+		if len(clean) > maxLen || strings.ContainsRune(clean, 0) {
+			return nil, fault.New(fault.Invalid, fmt.Sprintf("%s item must be 1-%d characters", fieldName, maxLen))
+		}
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+		if len(out) > maxItems {
+			return nil, fault.New(fault.Invalid, fmt.Sprintf("%s allows at most %d items", fieldName, maxItems))
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) CreateProject(ctx context.Context, ownerUserID string, in CreateProjectInput) (Project, error) {
 	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
 	in.Name = strings.TrimSpace(in.Name)
@@ -76,7 +131,100 @@ func (s *Service) CreateProject(ctx context.Context, ownerUserID string, in Crea
 	if in.WipLimit < 1 || in.WipLimit > 50 {
 		return Project{}, fault.New(fault.Invalid, "WIP limit must be between 1 and 50")
 	}
+	var err error
+	if in.FigcraftDir, err = validateFigcraftDir(in.FigcraftDir); err != nil {
+		return Project{}, err
+	}
+	if in.RepoURL, err = validateRepoURL(in.RepoURL); err != nil {
+		return Project{}, err
+	}
+	in.DefaultBranch = strings.TrimSpace(in.DefaultBranch)
+	if in.DefaultBranch == "" {
+		in.DefaultBranch = "main"
+	}
+	if len(in.DefaultBranch) > 80 || strings.ContainsAny(in.DefaultBranch, " \t\r\n\x00") {
+		return Project{}, fault.New(fault.Invalid, "defaultBranch must be 1-80 characters without whitespace")
+	}
+	if in.LeaseTTLMinutes == 0 {
+		in.LeaseTTLMinutes = 30
+	}
+	if in.LeaseTTLMinutes < 5 || in.LeaseTTLMinutes > 240 {
+		return Project{}, fault.New(fault.Invalid, "leaseTtlMinutes must be between 5 and 240")
+	}
+	if in.DefaultDodTemplate, err = sanitizeStringList(in.DefaultDodTemplate, 20, 200, "defaultDodTemplate"); err != nil {
+		return Project{}, err
+	}
+	if in.CustomLabels, err = sanitizeStringList(in.CustomLabels, 30, 40, "customLabels"); err != nil {
+		return Project{}, err
+	}
+	if in.RequireFigcraftOnUI == nil {
+		def := true
+		in.RequireFigcraftOnUI = &def
+	}
 	return s.Repo.CreateProject(ctx, ownerUserID, in)
+}
+
+func (s *Service) UpdateProjectSettings(ctx context.Context, actorUserID string, projectID string, in UpdateProjectSettingsInput) (Project, error) {
+	if _, _, err := s.requireRole(ctx, actorUserID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
+		return Project{}, err
+	}
+	return s.updateProjectSettingsForProject(ctx, projectID, in)
+}
+
+func (s *Service) updateProjectSettingsForProject(ctx context.Context, projectID string, in UpdateProjectSettingsInput) (Project, error) {
+	var err error
+	if in.UpdateName {
+		in.Name = strings.TrimSpace(in.Name)
+		if in.Name == "" || len(in.Name) > 140 {
+			return Project{}, fault.New(fault.Invalid, "Project name must be 1-140 characters")
+		}
+	}
+	if in.UpdateDescription {
+		in.Description = strings.TrimSpace(in.Description)
+		if len(in.Description) > 1000 {
+			return Project{}, fault.New(fault.Invalid, "Project description must be <= 1000 characters")
+		}
+	}
+	if in.UpdateWipLimit && (in.WipLimit < 1 || in.WipLimit > 50) {
+		return Project{}, fault.New(fault.Invalid, "WIP limit must be between 1 and 50")
+	}
+	if in.UpdateFigcraftDir {
+		if in.FigcraftDir, err = validateFigcraftDir(in.FigcraftDir); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.UpdateRepoURL {
+		if in.RepoURL, err = validateRepoURL(in.RepoURL); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.UpdateDefaultBranch {
+		in.DefaultBranch = strings.TrimSpace(in.DefaultBranch)
+		if in.DefaultBranch == "" || len(in.DefaultBranch) > 80 || strings.ContainsAny(in.DefaultBranch, " \t\r\n\x00") {
+			return Project{}, fault.New(fault.Invalid, "defaultBranch must be 1-80 characters without whitespace")
+		}
+	}
+	if in.UpdateLeaseTTLMinutes && (in.LeaseTTLMinutes < 5 || in.LeaseTTLMinutes > 240) {
+		return Project{}, fault.New(fault.Invalid, "leaseTtlMinutes must be between 5 and 240")
+	}
+	if in.UpdateDefaultDodTemplate {
+		if in.DefaultDodTemplate, err = sanitizeStringList(in.DefaultDodTemplate, 20, 200, "defaultDodTemplate"); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.UpdateCustomLabels {
+		if in.CustomLabels, err = sanitizeStringList(in.CustomLabels, 30, 40, "customLabels"); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.ActorLabel == "" {
+		in.ActorLabel = "owner"
+	}
+	updated, err := s.Repo.UpdateProjectSettings(ctx, projectID, in)
+	if err == nil {
+		s.publish(projectID, "project.settings_updated", updated.Code, "Project settings updated")
+	}
+	return updated, err
 }
 
 func (s *Service) requireRole(ctx context.Context, userID string, projectID string, allowed ...string) (ProjectWorkbench, string, error) {
@@ -528,6 +676,17 @@ func (s *Service) createTaskValidated(ctx context.Context, wb ProjectWorkbench, 
 	in.DependsOnCodes = dedupStrings(in.DependsOnCodes)
 	in.ErdCodes = dedupStrings(in.ErdCodes)
 	in.ApiCodes = dedupStrings(in.ApiCodes)
+	if len(in.DodChecklist) == 0 && len(wb.Project.DefaultDodTemplate) > 0 {
+		defaults := make([]ChecklistItem, 0, len(wb.Project.DefaultDodTemplate))
+		for idx, label := range wb.Project.DefaultDodTemplate {
+			defaults = append(defaults, ChecklistItem{
+				ID:    fmt.Sprintf("dod-%d", idx+1),
+				Label: label,
+				Done:  false,
+			})
+		}
+		in.DodChecklist = defaults
+	}
 	created, err := s.Repo.CreateTask(ctx, wb.Project.ID, in, actorLabel, apiKeyPrefix)
 	if err == nil {
 		s.publish(wb.Project.ID, "task.created", created.Code, created.Title)

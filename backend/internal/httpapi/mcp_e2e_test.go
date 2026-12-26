@@ -150,7 +150,7 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 		t.Fatalf("null-id notification: status=%d body=%q", status, string(body))
 	}
 
-	// 5. tools/list returns 15 tools including Agile Scrum, Living ERD, API contracts, RTM/metrics, zero projectId/tenantId.
+	// 5. tools/list returns 16 tools including Agile Scrum, Living ERD, API contracts, RTM/metrics, update_project_settings, zero projectId/tenantId.
 	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 	listEnv := decodeRPC(t, status, body)
 	var toolsRes struct {
@@ -164,8 +164,8 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	if err = json.Unmarshal(listEnv.Result, &toolsRes); err != nil {
 		t.Fatal(err)
 	}
-	if len(toolsRes.Tools) != 15 {
-		t.Fatalf("expected 15 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 16 {
+		t.Fatalf("expected 16 tools, got %d", len(toolsRes.Tools))
 	}
 	toolNames := make([]string, 0, len(toolsRes.Tools))
 	for _, tool := range toolsRes.Tools {
@@ -181,6 +181,7 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 		"create_task", "upsert_mockup", "claim_and_get_task_capsule", "update_task_progress",
 		"supersede_adr_and_analyze_impact", "sync_git_commits", "export_progress_markdown",
 		"upsert_erd_entity", "upsert_api_contract", "manage_scrum_planning", "get_traceability_and_metrics",
+		"update_project_settings",
 	} {
 		if !slices.Contains(toolNames, want) {
 			t.Fatalf("missing tool %q in %v", want, toolNames)
@@ -381,5 +382,27 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	rtmEnv := decodeRPC(t, status, body)
 	if rtmEnv.Error != nil || !strings.Contains(string(rtmEnv.Result), `"metrics"`) || !strings.Contains(string(rtmEnv.Result), `"SPRINT-1"`) {
 		t.Fatalf("get_traceability_and_metrics failed: err=%+v result=%s", rtmEnv.Error, string(rtmEnv.Result))
+	}
+
+	// 12. update_project_settings precision (RO scope, path traversal) & recall (update + get_project_context).
+	status, body, _ = postMCP(t, client, mcpURL, roKey.PlaintextKey, `{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"update_project_settings","arguments":{"figcraftDir":"designs/e2e","idempotencyKey":"ps-ro"}}}`)
+	psRoEnv := decodeRPC(t, status, body)
+	if psRoEnv.Error == nil || !strings.Contains(psRoEnv.Error.Message, "FORBIDDEN_SCOPE") {
+		t.Fatalf("expected FORBIDDEN_SCOPE for RO update_project_settings, got %+v", psRoEnv.Error)
+	}
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"update_project_settings","arguments":{"figcraftDir":"../escape","idempotencyKey":"ps-bad"}}}`)
+	psBadEnv := decodeRPC(t, status, body)
+	if psBadEnv.Error == nil {
+		t.Fatalf("expected path traversal rejection for figcraftDir, got %s", string(psBadEnv.Result))
+	}
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"update_project_settings","arguments":{"figcraftDir":"designs/mk-e2e","leaseTtlMinutes":45,"defaultDodTemplate":["Tests pass","FigCraft synced"],"idempotencyKey":"ps-ok"}}}`)
+	psOkEnv := decodeRPC(t, status, body)
+	if psOkEnv.Error != nil || !strings.Contains(string(psOkEnv.Result), `"designs/mk-e2e"`) {
+		t.Fatalf("update_project_settings failed: err=%+v result=%s", psOkEnv.Error, string(psOkEnv.Result))
+	}
+	status, body, _ = postMCP(t, client, mcpURL, roKey.PlaintextKey, `{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"get_project_context","arguments":{}}}`)
+	ctxEnv := decodeRPC(t, status, body)
+	if ctxEnv.Error != nil || !strings.Contains(string(ctxEnv.Result), `"projectSettings"`) || !strings.Contains(string(ctxEnv.Result), `"FigCraft synced"`) {
+		t.Fatalf("get_project_context missing projectSettings: err=%+v result=%s", ctxEnv.Error, string(ctxEnv.Result))
 	}
 }

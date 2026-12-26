@@ -12,7 +12,7 @@ AI-native project management, living PRD/SRS/ADR impact engine, and 6-column Kan
 - **6-Column Kanban + `CANCELLED` Archive:** `BACKLOG`, `READY`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`, collapsible `CANCELLED` archive, sprint & assignee filters (`Semua`, `Sprint Aktif`, `Product Backlog`, `Tugas Saya`, `Belum Di-assign`), and live **Compiled MCP Context Capsule** inspector (active `ACCEPTED` ADRs only).
 - **Multi-User Team RBAC:** Project-scoped roles (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) with last-owner protection and live database authorization checks on access-changing endpoints.
 - **Git Commit Sync & `PROGRESS.md` Snapshot:** Deduplicated commit ingestion matching `TASK-*` codes (`mk_synced_commits`), `ADR_OUTDATED` compliance alerts, and secret-free `docs/PROGRESS.md` Markdown export.
-- **Scoped MCP API Keys:** `mk_live_<prefix>_<secret>` HMAC-hashed Bearer keys scoped per project (`read:specs`, `read:tasks`, `agent:implement`, `agent:architect`, `approve:adr`). Plaintext keys are displayed only once at creation.
+- **Scoped MCP API Keys & Per-Project Settings:** Single shared Mini Kanban hub supporting unlimited isolated projects (`project_id`). Each project carries its own `wipLimit`, `figcraftDir`, `requireFigcraftOnUi`, `repoUrl`, `defaultBranch`, `defaultDodTemplate` (auto-inherited on `create_task`), `leaseTtlMinutes`, `customLabels`, RBAC members, and HMAC-hashed `mk_live_<prefix>_<secret>` Bearer keys. Plaintext keys are displayed only once at creation.
 
 ## Stack & Structure
 
@@ -51,7 +51,7 @@ The two folders are independent projects (no shared package, no monorepo tool):
 
 Authenticate with `Authorization: Bearer mk_live_<prefix>_<secret>` (project scope is derived strictly from the verified API key — zero `projectId`/`tenantId` arguments are exposed to the LLM).
 
-Available **15 narrow MCP tools**:
+Available **16 narrow MCP tools**:
 
 1. `get_project_context` — project summary, members, column counts, and active `ACCEPTED` ADRs only
 2. `read_spec_document` — read `PRD`/`SRS` docs, `FR-*`, `ADR-*`, `MOCK-*`, `ERD-*`, or `API-*` contracts
@@ -68,6 +68,7 @@ Available **15 narrow MCP tools**:
 13. `upsert_api_contract` — create/update living `API-*` endpoint contracts linked to `FR-*` and `ERD-*`
 14. `manage_scrum_planning` — create/update `EPIC-*` and `SPRINT-*` (enforces max 1 `ACTIVE` sprint per project)
 15. `get_traceability_and_metrics` — return live RTM coverage, Sprint Burndown, Velocity, cycle time, and `REFACTOR` ratio
+16. `update_project_settings` — update per-project settings (`figcraftDir`, `requireFigcraftOnUi`, `wipLimit`, `repoUrl`, `defaultBranch`, `defaultDodTemplate`, `leaseTtlMinutes`, `customLabels`) strictly scoped to the API key project
 
 ## External Database Backups (Outside Git)
 

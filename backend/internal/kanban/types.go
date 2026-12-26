@@ -44,17 +44,24 @@ var AllowedScopes = map[string]struct{}{
 }
 
 type Project struct {
-	ID          string    `json:"id"`
-	OwnerUserID string    `json:"ownerUserId"`
-	Code        string    `json:"code"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	WipLimit    int       `json:"wipLimit"`
-	TaskCount   int       `json:"taskCount"`
-	ActiveADRs  int       `json:"activeAdrs"`
-	DriftCount  int       `json:"driftCount"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID                  string    `json:"id"`
+	OwnerUserID         string    `json:"ownerUserId"`
+	Code                string    `json:"code"`
+	Name                string    `json:"name"`
+	Description         string    `json:"description"`
+	WipLimit            int       `json:"wipLimit"`
+	FigcraftDir         string    `json:"figcraftDir"`
+	RequireFigcraftOnUI bool      `json:"requireFigcraftOnUi"`
+	RepoURL             string    `json:"repoUrl"`
+	DefaultBranch       string    `json:"defaultBranch"`
+	DefaultDodTemplate  []string  `json:"defaultDodTemplate"`
+	LeaseTTLMinutes     int       `json:"leaseTtlMinutes"`
+	CustomLabels        []string  `json:"customLabels"`
+	TaskCount           int       `json:"taskCount"`
+	ActiveADRs          int       `json:"activeAdrs"`
+	DriftCount          int       `json:"driftCount"`
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 type SpecDocument struct {
@@ -241,10 +248,42 @@ type TaskCapsule struct {
 }
 
 type CreateProjectInput struct {
-	Code        string
-	Name        string
-	Description string
-	WipLimit    int
+	Code                string
+	Name                string
+	Description         string
+	WipLimit            int
+	FigcraftDir         string
+	RequireFigcraftOnUI *bool
+	RepoURL             string
+	DefaultBranch       string
+	DefaultDodTemplate  []string
+	LeaseTTLMinutes     int
+	CustomLabels        []string
+}
+
+type UpdateProjectSettingsInput struct {
+	Name                      string
+	UpdateName                bool
+	Description               string
+	UpdateDescription         bool
+	WipLimit                  int
+	UpdateWipLimit            bool
+	FigcraftDir               string
+	UpdateFigcraftDir         bool
+	RequireFigcraftOnUI       bool
+	UpdateRequireFigcraftOnUI bool
+	RepoURL                   string
+	UpdateRepoURL             bool
+	DefaultBranch             string
+	UpdateDefaultBranch       bool
+	DefaultDodTemplate        []string
+	UpdateDefaultDodTemplate  bool
+	LeaseTTLMinutes           int
+	UpdateLeaseTTLMinutes     bool
+	CustomLabels              []string
+	UpdateCustomLabels        bool
+	ActorLabel                string
+	APIKeyPrefix              string
 }
 
 type UpsertDocInput struct {
@@ -394,6 +433,7 @@ type JSONRPCResponse struct {
 type Repository interface {
 	ListProjects(ctx context.Context, ownerUserID string) ([]Project, error)
 	CreateProject(ctx context.Context, ownerUserID string, in CreateProjectInput) (Project, error)
+	UpdateProjectSettings(ctx context.Context, projectID string, in UpdateProjectSettingsInput) (Project, error)
 	GetWorkbench(ctx context.Context, ownerUserID string, projectID string) (ProjectWorkbench, error)
 	GetWorkbenchForProject(ctx context.Context, projectID string) (ProjectWorkbench, error)
 	UpsertDocument(ctx context.Context, projectID string, in UpsertDocInput) (SpecDocument, error)

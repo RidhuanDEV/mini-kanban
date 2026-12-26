@@ -16,10 +16,33 @@ type EmptyInput struct{}
 
 type CreateProjectHTTPInput struct {
 	Body struct {
-		Code        string `json:"code" minLength:"2" maxLength:"20"`
-		Name        string `json:"name" minLength:"1" maxLength:"140"`
-		Description string `json:"description,omitempty" maxLength:"1000"`
-		WipLimit    int    `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
+		Code                string   `json:"code" minLength:"2" maxLength:"20"`
+		Name                string   `json:"name" minLength:"1" maxLength:"140"`
+		Description         string   `json:"description,omitempty" maxLength:"1000"`
+		WipLimit            int      `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
+		FigcraftDir         string   `json:"figcraftDir,omitempty" maxLength:"300"`
+		RequireFigcraftOnUI *bool    `json:"requireFigcraftOnUi,omitempty"`
+		RepoURL             string   `json:"repoUrl,omitempty" maxLength:"300"`
+		DefaultBranch       string   `json:"defaultBranch,omitempty" maxLength:"80"`
+		DefaultDodTemplate  []string `json:"defaultDodTemplate,omitempty" maxItems:"20"`
+		LeaseTTLMinutes     int      `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
+		CustomLabels        []string `json:"customLabels,omitempty" maxItems:"30"`
+	}
+}
+
+type UpdateProjectSettingsHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Name                *string   `json:"name,omitempty" minLength:"1" maxLength:"140"`
+		Description         *string   `json:"description,omitempty" maxLength:"1000"`
+		WipLimit            *int      `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
+		FigcraftDir         *string   `json:"figcraftDir,omitempty" maxLength:"300"`
+		RequireFigcraftOnUI *bool     `json:"requireFigcraftOnUi,omitempty"`
+		RepoURL             *string   `json:"repoUrl,omitempty" maxLength:"300"`
+		DefaultBranch       *string   `json:"defaultBranch,omitempty" maxLength:"80"`
+		DefaultDodTemplate  *[]string `json:"defaultDodTemplate,omitempty" maxItems:"20"`
+		LeaseTTLMinutes     *int      `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
+		CustomLabels        *[]string `json:"customLabels,omitempty" maxItems:"30"`
 	}
 }
 
@@ -248,8 +271,59 @@ func (s *Server) mountKanban() {
 		b := input.Body
 		created, err := s.Kanban.CreateProject(ctx, actor.ID, kanban.CreateProjectInput{
 			Code: b.Code, Name: b.Name, Description: b.Description, WipLimit: b.WipLimit,
+			FigcraftDir: b.FigcraftDir, RequireFigcraftOnUI: b.RequireFigcraftOnUI,
+			RepoURL: b.RepoURL, DefaultBranch: b.DefaultBranch,
+			DefaultDodTemplate: b.DefaultDodTemplate, LeaseTTLMinutes: b.LeaseTTLMinutes,
+			CustomLabels: b.CustomLabels,
 		})
 		return ok(created), err
+	})
+
+	register[UpdateProjectSettingsHTTPInput, kanban.Project](s, "project.updateSettings", func(ctx context.Context, input *UpdateProjectSettingsHTTPInput, actor *Actor) (Success[kanban.Project], error) {
+		b := input.Body
+		in := kanban.UpdateProjectSettingsInput{ActorLabel: actor.Email}
+		if b.Name != nil {
+			in.Name = *b.Name
+			in.UpdateName = true
+		}
+		if b.Description != nil {
+			in.Description = *b.Description
+			in.UpdateDescription = true
+		}
+		if b.WipLimit != nil {
+			in.WipLimit = *b.WipLimit
+			in.UpdateWipLimit = true
+		}
+		if b.FigcraftDir != nil {
+			in.FigcraftDir = *b.FigcraftDir
+			in.UpdateFigcraftDir = true
+		}
+		if b.RequireFigcraftOnUI != nil {
+			in.RequireFigcraftOnUI = *b.RequireFigcraftOnUI
+			in.UpdateRequireFigcraftOnUI = true
+		}
+		if b.RepoURL != nil {
+			in.RepoURL = *b.RepoURL
+			in.UpdateRepoURL = true
+		}
+		if b.DefaultBranch != nil {
+			in.DefaultBranch = *b.DefaultBranch
+			in.UpdateDefaultBranch = true
+		}
+		if b.DefaultDodTemplate != nil {
+			in.DefaultDodTemplate = *b.DefaultDodTemplate
+			in.UpdateDefaultDodTemplate = true
+		}
+		if b.LeaseTTLMinutes != nil {
+			in.LeaseTTLMinutes = *b.LeaseTTLMinutes
+			in.UpdateLeaseTTLMinutes = true
+		}
+		if b.CustomLabels != nil {
+			in.CustomLabels = *b.CustomLabels
+			in.UpdateCustomLabels = true
+		}
+		updated, err := s.Kanban.UpdateProjectSettings(ctx, actor.ID, input.ID, in)
+		return ok(updated), err
 	})
 
 	register[IDInput, kanban.ProjectWorkbench](s, "project.overview", func(ctx context.Context, input *IDInput, actor *Actor) (Success[kanban.ProjectWorkbench], error) {

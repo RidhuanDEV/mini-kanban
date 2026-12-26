@@ -48,7 +48,7 @@ func (s *Service) HandleMCP(ctx context.Context, key *APIKeyView, rawBody []byte
 				"protocolVersion": negotiated,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "mini-kanban-mcp", "version": "1.0.0"},
-				"instructions":    "Workflow wajib: (1) panggil get_project_context atau get_kanban_board, (2) rancang/perbarui spesifikasi dan mockup FigCraft lewat propose_or_update_spec serta upsert_mockup, (3) pecah PRD/SRS menjadi kartu Kanban lewat create_task, (4) klaim tiket dengan claim_and_get_task_capsule (hanya patuhi activeAdrs dan kontrak mockup FigCraft), (5) setelah kode & tes lulus panggil update_task_progress dengan touchedFiles, verificationSummary, dan compliedAdrCodes, (6) gunakan supersede_adr_and_analyze_impact saat keputusan arsitektur berubah.",
+				"instructions":    "Workflow wajib (1 shared hub, isolasi per proyek lewat API key): (1) panggil get_project_context (cek projectSettings.figcraftDir & defaultDodTemplate) atau get_kanban_board, (2) rancang/perbarui spesifikasi, ERD, API contract, dan mockup FigCraft milik proyek ini lewat propose_or_update_spec, upsert_erd_entity, upsert_api_contract, serta upsert_mockup, (3) pecah PRD/SRS menjadi kartu Kanban lewat create_task (otomatis mewarisi defaultDodTemplate proyek), (4) klaim tiket dengan claim_and_get_task_capsule (hanya patuhi activeAdrs dan kontrak mockup FigCraft), (5) setelah kode, tes, & sinkronisasi FigCraft UI selesai panggil update_task_progress dengan touchedFiles, verificationSummary, dan compliedAdrCodes, (6) gunakan update_project_settings untuk menyelaraskan konfigurasi khusus proyek dan supersede_adr_and_analyze_impact saat keputusan arsitektur berubah.",
 			},
 		}, 200
 	case "ping":
@@ -125,6 +125,16 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 		}
 		return map[string]any{
 			"project":          wb.Project,
+			"projectSettings": map[string]any{
+				"wipLimit":            wb.Project.WipLimit,
+				"figcraftDir":         wb.Project.FigcraftDir,
+				"requireFigcraftOnUi": wb.Project.RequireFigcraftOnUI,
+				"repoUrl":             wb.Project.RepoURL,
+				"defaultBranch":       wb.Project.DefaultBranch,
+				"defaultDodTemplate":  wb.Project.DefaultDodTemplate,
+				"leaseTtlMinutes":     wb.Project.LeaseTTLMinutes,
+				"customLabels":        wb.Project.CustomLabels,
+			},
 			"members":          membersSummary,
 			"activeAdrsOnly":   activeADRs,
 			"documentIndex":    len(wb.Documents),
@@ -421,11 +431,15 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 		if agentLabel == "" {
 			agentLabel = key.Name
 		}
-		leaseUntil := time.Now().UTC().Add(DefaultLeaseTTL)
 		preWb, err := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
 		}
+		leaseTTL := DefaultLeaseTTL
+		if preWb.Project.LeaseTTLMinutes >= 5 && preWb.Project.LeaseTTLMinutes <= 240 {
+			leaseTTL = time.Duration(preWb.Project.LeaseTTLMinutes) * time.Minute
+		}
+		leaseUntil := time.Now().UTC().Add(leaseTTL)
 		upperTask := strings.ToUpper(strings.TrimSpace(args.TaskCode))
 		for _, t := range preWb.Tasks {
 			if t.Code == upperTask || t.ID == args.TaskCode {
@@ -689,6 +703,73 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			"rtm":        wb.RTM,
 			"mermaidErd": buildMermaidERD(wb.ERDEntities),
 		}, nil
+
+	case "update_project_settings":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			Name                *string   `json:"name"`
+			Description         *string   `json:"description"`
+			WipLimit            *int      `json:"wipLimit"`
+			FigcraftDir         *string   `json:"figcraftDir"`
+			RequireFigcraftOnUI *bool     `json:"requireFigcraftOnUi"`
+			RepoURL             *string   `json:"repoUrl"`
+			DefaultBranch       *string   `json:"defaultBranch"`
+			DefaultDodTemplate  *[]string `json:"defaultDodTemplate"`
+			LeaseTTLMinutes     *int      `json:"leaseTtlMinutes"`
+			CustomLabels        *[]string `json:"customLabels"`
+			IdempotencyKey      string    `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		in := UpdateProjectSettingsInput{ActorLabel: key.Name, APIKeyPrefix: key.KeyPrefix}
+		if args.Name != nil {
+			in.Name = *args.Name
+			in.UpdateName = true
+		}
+		if args.Description != nil {
+			in.Description = *args.Description
+			in.UpdateDescription = true
+		}
+		if args.WipLimit != nil {
+			in.WipLimit = *args.WipLimit
+			in.UpdateWipLimit = true
+		}
+		if args.FigcraftDir != nil {
+			in.FigcraftDir = *args.FigcraftDir
+			in.UpdateFigcraftDir = true
+		}
+		if args.RequireFigcraftOnUI != nil {
+			in.RequireFigcraftOnUI = *args.RequireFigcraftOnUI
+			in.UpdateRequireFigcraftOnUI = true
+		}
+		if args.RepoURL != nil {
+			in.RepoURL = *args.RepoURL
+			in.UpdateRepoURL = true
+		}
+		if args.DefaultBranch != nil {
+			in.DefaultBranch = *args.DefaultBranch
+			in.UpdateDefaultBranch = true
+		}
+		if args.DefaultDodTemplate != nil {
+			in.DefaultDodTemplate = *args.DefaultDodTemplate
+			in.UpdateDefaultDodTemplate = true
+		}
+		if args.LeaseTTLMinutes != nil {
+			in.LeaseTTLMinutes = *args.LeaseTTLMinutes
+			in.UpdateLeaseTTLMinutes = true
+		}
+		if args.CustomLabels != nil {
+			in.CustomLabels = *args.CustomLabels
+			in.UpdateCustomLabels = true
+		}
+		updated, err := s.updateProjectSettingsForProject(ctx, key.ProjectID, in)
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return map[string]any{"status": "UPDATED", "project": updated}, nil
 
 	default:
 		return nil, &JSONRPCError{Code: -32601, Message: "Unknown MCP tool: " + name}
@@ -1008,6 +1089,29 @@ func mcpToolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "update_project_settings",
+			"description": "Update per-project settings (figcraftDir, requireFigcraftOnUi, wipLimit, repoUrl, defaultBranch, defaultDodTemplate, leaseTtlMinutes, customLabels) strictly scoped to the API key project.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name":                map[string]any{"type": "string"},
+					"description":         map[string]any{"type": "string"},
+					"wipLimit":            map[string]any{"type": "integer"},
+					"figcraftDir":         map[string]any{"type": "string"},
+					"requireFigcraftOnUi": map[string]any{"type": "boolean"},
+					"repoUrl":             map[string]any{"type": "string"},
+					"defaultBranch":       map[string]any{"type": "string"},
+					"defaultDodTemplate":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"leaseTtlMinutes":     map[string]any{"type": "integer"},
+					"customLabels":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"idempotencyKey":      map[string]any{"type": "string"},
+				},
+				"required":             []string{"idempotencyKey"},
 				"additionalProperties": false,
 			},
 		},

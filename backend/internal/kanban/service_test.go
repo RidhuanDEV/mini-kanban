@@ -453,3 +453,68 @@ func TestAgileScrumDAGDoDERDDriftAndEventHub(t *testing.T) {
 		t.Fatalf("unexpected metrics/RTM: metrics=%+v rtm=%+v", wb.Metrics, wb.RTM)
 	}
 }
+
+func TestPerProjectSettingsAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemoryRepository()
+	owner := "00000000-0000-4000-8000-000000000301"
+	mem.RegisterUser(owner, "owner@example.test")
+	svc := NewService(mem, []byte("unit-test-pepper-at-least-32-bytes!!"))
+
+	reqUI := true
+	projA, err := svc.CreateProject(ctx, owner, CreateProjectInput{
+		Code:                "SHADOW-A",
+		Name:                "Shadow Alpha",
+		WipLimit:            4,
+		FigcraftDir:         "designs/shadow-alpha",
+		RequireFigcraftOnUI: &reqUI,
+		RepoURL:             "https://github.com/example/shadow-alpha.git",
+		DefaultBranch:       "main",
+		DefaultDodTemplate:  []string{"Unit tests pass", "FigCraft mockup synced"},
+		LeaseTTLMinutes:     60,
+		CustomLabels:        []string{"backend", "ui"},
+	})
+	if err != nil {
+		t.Fatalf("CreateProject A: %v", err)
+	}
+	if _, err = svc.CreateProject(ctx, owner, CreateProjectInput{
+		Code:        "BAD-DIR",
+		Name:        "Bad Dir",
+		FigcraftDir: "../outside",
+	}); err == nil {
+		t.Fatal("expected figcraftDir traversal to be rejected")
+	}
+
+	// Default DoD template inherits onto newly created tasks when omitted.
+	inheritedTask, err := svc.CreateTask(ctx, owner, projA.ID, CreateTaskInput{
+		Title: "Inherit DoD", Status: "READY", AcceptanceCriteriaMd: "Works",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inheritedTask.DodChecklist) != 2 || inheritedTask.DodChecklist[0].Label != "Unit tests pass" {
+		t.Fatalf("expected inherited DoD template, got %+v", inheritedTask.DodChecklist)
+	}
+
+	// Second project on the same hub stays isolated with its own settings.
+	projB, err := svc.CreateProject(ctx, owner, CreateProjectInput{
+		Code: "SHADOW-B", Name: "Shadow Beta", FigcraftDir: "designs/shadow-beta", WipLimit: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedA, err := svc.UpdateProjectSettings(ctx, owner, projA.ID, UpdateProjectSettingsInput{
+		WipLimit: 5, UpdateWipLimit: true,
+		LeaseTTLMinutes: 90, UpdateLeaseTTLMinutes: true,
+	})
+	if err != nil || updatedA.WipLimit != 5 || updatedA.LeaseTTLMinutes != 90 {
+		t.Fatalf("UpdateProjectSettings A failed: %v %+v", err, updatedA)
+	}
+	wbB, err := svc.GetWorkbench(ctx, owner, projB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wbB.Project.FigcraftDir != "designs/shadow-beta" || wbB.Project.WipLimit != 2 || len(wbB.Project.DefaultDodTemplate) != 0 {
+		t.Fatalf("project B leaked project A settings: %+v", wbB.Project)
+	}
+}

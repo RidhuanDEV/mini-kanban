@@ -121,6 +121,13 @@ describe("app", () => {
       name: "Mini Kanban Platform",
       description: "AI MCP Kanban",
       wipLimit: 3,
+      figcraftDir: "designs/mk-core",
+      requireFigcraftOnUi: true,
+      repoUrl: "https://github.com/example/mk-core.git",
+      defaultBranch: "main",
+      defaultDodTemplate: ["Unit test pass"],
+      leaseTtlMinutes: 30,
+      customLabels: ["core"],
       taskCount: 1,
       activeAdrs: 1,
       driftCount: 1,
@@ -386,6 +393,11 @@ describe("app", () => {
     await userEvent.click(
       screen.getByRole("button", { name: /6\. Tim & PROGRESS\.md/ }),
     );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Pengaturan Proyek (Isolasi Scope)",
+      }),
+    ).toBeVisible();
     await userEvent.click(
       await screen.findByRole("button", { name: "Muat Snapshot PROGRESS.md" }),
     );

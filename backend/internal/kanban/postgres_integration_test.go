@@ -189,6 +189,30 @@ func TestPostgresRepositoryTeamAndIdempotency(t *testing.T) {
 		t.Fatalf("Postgres scrum task fields not persisted: %+v", scrumTask)
 	}
 
+	// Verify per-project settings persistence in Postgres v9.
+	updatedProj, err := svc.UpdateProjectSettings(ctx, ownerID, proj.ID, UpdateProjectSettingsInput{
+		FigcraftDir:               "designs/pg-probe",
+		UpdateFigcraftDir:         true,
+		RequireFigcraftOnUI:       true,
+		UpdateRequireFigcraftOnUI: true,
+		RepoURL:                   "https://github.com/example/pg-probe.git",
+		UpdateRepoURL:             true,
+		DefaultBranch:             "develop",
+		UpdateDefaultBranch:       true,
+		DefaultDodTemplate:        []string{"Tests green", "FigCraft synced"},
+		UpdateDefaultDodTemplate:  true,
+		LeaseTTLMinutes:           45,
+		UpdateLeaseTTLMinutes:     true,
+		CustomLabels:              []string{"core", "mcp"},
+		UpdateCustomLabels:        true,
+	})
+	if err != nil {
+		t.Fatalf("Postgres UpdateProjectSettings: %v", err)
+	}
+	if updatedProj.FigcraftDir != "designs/pg-probe" || updatedProj.LeaseTTLMinutes != 45 || len(updatedProj.DefaultDodTemplate) != 2 || len(updatedProj.CustomLabels) != 2 {
+		t.Fatalf("Postgres project settings mismatch: %+v", updatedProj)
+	}
+
 	if err = svc.RemoveProjectMember(ctx, ownerID, proj.ID, memberID); err != nil {
 		t.Fatal(err)
 	}

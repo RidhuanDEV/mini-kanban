@@ -17,6 +17,226 @@ const memberRoleOptions = [
   { id: "VIEWER", name: "VIEWER (Hanya baca)" },
 ] as const;
 
+const figcraftPolicyOptions = [
+  { id: "true", name: "Wajib sinkronisasi FigCraft sebelum UI task DONE" },
+  { id: "false", name: "Opsional (proyek non-UI / CLI)" },
+] as const;
+
+function parseLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function parseCsvLabels(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+function ProjectSettingsCard({
+  workbench,
+  canManage,
+}: {
+  workbench: ProjectWorkbench;
+  canManage: boolean;
+}) {
+  const { notices } = useServices();
+  const update = useAction(endpoints.projects.updateSettings);
+  const project = workbench.project;
+
+  const form = useAppForm({
+    defaultValues: {
+      name: project.name,
+      description: project.description,
+      wipLimit: String(project.wipLimit),
+      figcraftDir: project.figcraftDir,
+      requireFigcraftOnUi: project.requireFigcraftOnUi ? "true" : "false",
+      repoUrl: project.repoUrl,
+      defaultBranch: project.defaultBranch,
+      leaseTtlMinutes: String(project.leaseTtlMinutes),
+      defaultDodText: project.defaultDodTemplate.join("\n"),
+      customLabelsCsv: project.customLabels.join(", "),
+    },
+    validationLogic: validation,
+    onSubmit: ({ value }) => {
+      const wip = Number.parseInt(value.wipLimit, 10);
+      const lease = Number.parseInt(value.leaseTtlMinutes, 10);
+      return settled(
+        update.mutateAsync(
+          {
+            params: { id: project.id },
+            body: {
+              name: value.name.trim(),
+              description: value.description.trim(),
+              wipLimit: Number.isFinite(wip) && wip >= 1 && wip <= 50 ? wip : 3,
+              figcraftDir: value.figcraftDir.trim(),
+              requireFigcraftOnUi: value.requireFigcraftOnUi === "true",
+              repoUrl: value.repoUrl.trim(),
+              defaultBranch: value.defaultBranch.trim() || "main",
+              leaseTtlMinutes:
+                Number.isFinite(lease) && lease >= 5 && lease <= 240
+                  ? lease
+                  : 30,
+              defaultDodTemplate: parseLines(value.defaultDodText),
+              customLabels: parseCsvLabels(value.customLabelsCsv),
+            },
+          },
+          {
+            onSuccess: (reply) => {
+              notices.success(
+                `Pengaturan proyek ${reply.data.code} berhasil disimpan.`,
+              );
+            },
+          },
+        ),
+      );
+    },
+  });
+
+  if (!canManage) {
+    return (
+      <section
+        className="panel stack"
+        aria-label="Pengaturan Proyek (Isolasi Scope)"
+      >
+        <div>
+          <h2>Pengaturan Proyek (Isolasi Scope)</h2>
+          <p className="quiet">
+            Hanya OWNER atau ADMIN yang dapat mengubah pengaturan khusus proyek
+            ini.
+          </p>
+        </div>
+        <dl className="facts">
+          <div>
+            <dt>Batas WIP &amp; Lease Agent</dt>
+            <dd className="mono">{`WIP ${project.wipLimit} · Lease ${project.leaseTtlMinutes} menit`}</dd>
+          </div>
+          <div>
+            <dt>Folder FigCraft Khusus</dt>
+            <dd className="mono">
+              {project.figcraftDir.length > 0 ? project.figcraftDir : "-"}
+            </dd>
+          </div>
+          <div>
+            <dt>Repo &amp; Branch Default</dt>
+            <dd className="mono">{`${project.repoUrl || "-"} (${project.defaultBranch})`}</dd>
+          </div>
+        </dl>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      className="panel stack"
+      aria-label="Pengaturan Proyek (Isolasi Scope)"
+    >
+      <div>
+        <h2>Pengaturan Proyek (Isolasi Scope)</h2>
+        <p className="quiet">
+          Seluruh nilai ini tersimpan khusus untuk{" "}
+          <span className="mono">{project.code}</span> di dalam 1 shared Mini
+          Kanban hub tanpa memengaruhi proyek lain.
+        </p>
+      </div>
+      <form.AppForm>
+        <form.Frame submit="Simpan Pengaturan Proyek" failure={update.error}>
+          <form.AppField
+            name="name"
+            validators={{
+              onDynamic: ({ value }) =>
+                value.trim().length === 0
+                  ? { message: "Masukkan nama proyek" }
+                  : undefined,
+            }}
+          >
+            {(field) => <field.Text label="Nama Proyek" />}
+          </form.AppField>
+          <form.AppField name="description">
+            {(field) => <field.LongText label="Deskripsi Ruang Lingkup" />}
+          </form.AppField>
+          <div className="two-col">
+            <form.AppField
+              name="wipLimit"
+              validators={{
+                onDynamic: ({ value }) => {
+                  const n = Number.parseInt(value, 10);
+                  return Number.isFinite(n) && n >= 1 && n <= 50
+                    ? undefined
+                    : { message: "Gunakan 1-50" };
+                },
+              }}
+            >
+              {(field) => <field.Text label="Batas WIP (1-50)" />}
+            </form.AppField>
+            <form.AppField
+              name="leaseTtlMinutes"
+              validators={{
+                onDynamic: ({ value }) => {
+                  const n = Number.parseInt(value, 10);
+                  return Number.isFinite(n) && n >= 5 && n <= 240
+                    ? undefined
+                    : { message: "Gunakan 5-240 menit" };
+                },
+              }}
+            >
+              {(field) => <field.Text label="Durasi Lease Agent (menit)" />}
+            </form.AppField>
+          </div>
+          <div className="two-col">
+            <form.AppField name="figcraftDir">
+              {(field) => (
+                <field.Text
+                  label="Folder FigCraft Khusus Proyek"
+                  hint="Tanpa traversal (..); mis. designs/shadow-company"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="requireFigcraftOnUi">
+              {(field) => (
+                <field.Select
+                  label="Wajib Sinkronisasi FigCraft"
+                  placeholder="Pilih kebijakan"
+                  options={figcraftPolicyOptions}
+                />
+              )}
+            </form.AppField>
+          </div>
+          <div className="two-col">
+            <form.AppField name="repoUrl">
+              {(field) => (
+                <field.Text
+                  label="URL Repo Git Proyek (opsional)"
+                  hint="https://github.com/org/repo.git"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="defaultBranch">
+              {(field) => <field.Text label="Branch Git Default" />}
+            </form.AppField>
+          </div>
+          <form.AppField name="defaultDodText">
+            {(field) => (
+              <field.LongText label="Template Definition of Done Default (1 item per baris; otomatis diwariskan saat create_task)" />
+            )}
+          </form.AppField>
+          <form.AppField name="customLabelsCsv">
+            {(field) => (
+              <field.Text
+                label="Label Kustom Proyek (pisahkan koma)"
+                hint="Contoh: backend, ui, billing"
+              />
+            )}
+          </form.AppField>
+        </form.Frame>
+      </form.AppForm>
+    </section>
+  );
+}
+
 function parseAssignableRole(raw: string): "ADMIN" | "MEMBER" | "VIEWER" {
   const parsed = schema.addProjectMember.shape.memberRole.safeParse(raw);
   return parsed.success ? parsed.data : "MEMBER";
@@ -238,6 +458,12 @@ export function TeamProgressPanel({
           )}
         </div>
       </div>
+
+      <ProjectSettingsCard
+        key={`${workbench.project.id}-${workbench.project.wipLimit}-${workbench.project.leaseTtlMinutes}-${workbench.project.figcraftDir}`}
+        workbench={workbench}
+        canManage={canManage}
+      />
 
       <ProgressSnapshotCard projectId={workbench.project.id} />
     </section>
