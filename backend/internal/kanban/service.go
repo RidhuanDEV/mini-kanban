@@ -676,6 +676,9 @@ func (s *Service) createTaskValidated(ctx context.Context, wb ProjectWorkbench, 
 	in.DependsOnCodes = dedupStrings(in.DependsOnCodes)
 	in.ErdCodes = dedupStrings(in.ErdCodes)
 	in.ApiCodes = dedupStrings(in.ApiCodes)
+	if in.Labels, err = sanitizeStringList(in.Labels, 20, 40, "labels"); err != nil {
+		return Task{}, err
+	}
 	if len(in.DodChecklist) == 0 && len(wb.Project.DefaultDodTemplate) > 0 {
 		defaults := make([]ChecklistItem, 0, len(wb.Project.DefaultDodTemplate))
 		for idx, label := range wb.Project.DefaultDodTemplate {
@@ -716,6 +719,30 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 	}
 	if in.UpdateStoryPoints && (in.StoryPoints < 0 || in.StoryPoints > 100) {
 		return Task{}, fault.New(fault.Invalid, "storyPoints must be between 0 and 100")
+	}
+	if in.UpdateTitle {
+		in.Title = strings.TrimSpace(in.Title)
+		if in.Title == "" || len(in.Title) > 240 {
+			return Task{}, fault.New(fault.Invalid, "Task title must be 1-240 characters")
+		}
+	}
+	if in.UpdateDescriptionMd {
+		in.DescriptionMd = strings.TrimSpace(in.DescriptionMd)
+		if len(in.DescriptionMd) > 12000 {
+			return Task{}, fault.New(fault.Invalid, "descriptionMd must be at most 12000 characters")
+		}
+	}
+	if in.UpdateAcceptanceCriteriaMd {
+		in.AcceptanceCriteriaMd = strings.TrimSpace(in.AcceptanceCriteriaMd)
+		if len(in.AcceptanceCriteriaMd) > 12000 {
+			return Task{}, fault.New(fault.Invalid, "acceptanceCriteriaMd must be at most 12000 characters")
+		}
+	}
+	if in.UpdateLabels {
+		var lErr error
+		if in.Labels, lErr = sanitizeStringList(in.Labels, 20, 40, "labels"); lErr != nil {
+			return Task{}, lErr
+		}
 	}
 	var current *Task
 	upper := strings.ToUpper(strings.TrimSpace(taskID))

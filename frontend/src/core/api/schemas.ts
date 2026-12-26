@@ -343,6 +343,7 @@ export const newTask = z.strictObject({
   frCodes: z.array(z.string()).max(20).optional(),
   adrCodes: z.array(z.string()).max(20).optional(),
   mockupCodes: z.array(z.string()).max(20).optional(),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 });
 
 export const transitionTask = z.strictObject({
@@ -357,6 +358,10 @@ export const transitionTask = z.strictObject({
   ]),
   expectedVersion: z.int().min(0).optional(),
   blockedReason: z.string().trim().max(500).optional(),
+  title: nameUpTo(LIMITS.taskTitle).optional(),
+  descriptionMd: z.string().trim().max(LIMITS.adrBody).optional(),
+  acceptanceCriteriaMd: z.string().trim().max(LIMITS.adrBody).optional(),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   assigneeUserId: z.string().trim().max(64).optional(),
   assigneeLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
   clearAssignee: z.boolean().optional(),
@@ -642,6 +647,7 @@ export const task = z.object({
   frCodes: z.array(z.string()),
   adrCodes: z.array(z.string()),
   mockupCodes: z.array(z.string()),
+  labels: z.array(z.string()).default([]),
   touchedFiles: z.array(z.string()),
   verificationSummary: z.string(),
   gitCommitSha: z.string(),

@@ -205,6 +205,7 @@ type CreateTaskHTTPInput struct {
 		FrCodes              []string               `json:"frCodes,omitempty" maxItems:"20"`
 		AdrCodes             []string               `json:"adrCodes,omitempty" maxItems:"20"`
 		MockupCodes          []string               `json:"mockupCodes,omitempty" maxItems:"20"`
+		Labels               []string               `json:"labels,omitempty" maxItems:"20"`
 	}
 }
 
@@ -217,23 +218,27 @@ type TransitionTaskHTTPInput struct {
 	ID     string `path:"id" format:"uuid"`
 	TaskID string `path:"taskId" minLength:"1" maxLength:"64"`
 	Body   struct {
-		Status              string                  `json:"status" enum:"BACKLOG,READY,IN_PROGRESS,BLOCKED,IN_REVIEW,DONE,CANCELLED"`
-		ExpectedVersion     int                     `json:"expectedVersion,omitempty" minimum:"0"`
-		BlockedReason       string                  `json:"blockedReason,omitempty" maxLength:"500"`
-		AssigneeUserID      string                  `json:"assigneeUserId,omitempty" maxLength:"64"`
-		AssigneeLabel       string                  `json:"assigneeLabel,omitempty" maxLength:"120"`
-		ClearAssignee       bool                    `json:"clearAssignee,omitempty"`
-		EpicCode            *string                 `json:"epicCode,omitempty" maxLength:"32"`
-		SprintCode          *string                 `json:"sprintCode,omitempty" maxLength:"32"`
-		StoryPoints         *int                    `json:"storyPoints,omitempty" minimum:"0" maximum:"100"`
-		DependsOnCodes      *[]string               `json:"dependsOnCodes,omitempty" maxItems:"20"`
-		ErdCodes            *[]string               `json:"erdCodes,omitempty" maxItems:"20"`
-		ApiCodes            *[]string               `json:"apiCodes,omitempty" maxItems:"20"`
-		DodChecklist        *[]kanban.ChecklistItem `json:"dodChecklist,omitempty" maxItems:"30"`
-		TouchedFiles        []string                `json:"touchedFiles,omitempty" maxItems:"100"`
-		VerificationSummary string                  `json:"verificationSummary,omitempty" maxLength:"1000"`
-		GitCommitSha        string                  `json:"gitCommitSha,omitempty" maxLength:"64"`
-		CompliedAdrCodes    []string                `json:"compliedAdrCodes,omitempty" maxItems:"20"`
+		Status               string                  `json:"status" enum:"BACKLOG,READY,IN_PROGRESS,BLOCKED,IN_REVIEW,DONE,CANCELLED"`
+		ExpectedVersion      int                     `json:"expectedVersion,omitempty" minimum:"0"`
+		BlockedReason        string                  `json:"blockedReason,omitempty" maxLength:"500"`
+		Title                *string                 `json:"title,omitempty" minLength:"1" maxLength:"240"`
+		DescriptionMd        *string                 `json:"descriptionMd,omitempty" maxLength:"12000"`
+		AcceptanceCriteriaMd *string                 `json:"acceptanceCriteriaMd,omitempty" maxLength:"12000"`
+		Labels               *[]string               `json:"labels,omitempty" maxItems:"20"`
+		AssigneeUserID       string                  `json:"assigneeUserId,omitempty" maxLength:"64"`
+		AssigneeLabel        string                  `json:"assigneeLabel,omitempty" maxLength:"120"`
+		ClearAssignee        bool                    `json:"clearAssignee,omitempty"`
+		EpicCode             *string                 `json:"epicCode,omitempty" maxLength:"32"`
+		SprintCode           *string                 `json:"sprintCode,omitempty" maxLength:"32"`
+		StoryPoints          *int                    `json:"storyPoints,omitempty" minimum:"0" maximum:"100"`
+		DependsOnCodes       *[]string               `json:"dependsOnCodes,omitempty" maxItems:"20"`
+		ErdCodes             *[]string               `json:"erdCodes,omitempty" maxItems:"20"`
+		ApiCodes             *[]string               `json:"apiCodes,omitempty" maxItems:"20"`
+		DodChecklist         *[]kanban.ChecklistItem `json:"dodChecklist,omitempty" maxItems:"30"`
+		TouchedFiles         []string                `json:"touchedFiles,omitempty" maxItems:"100"`
+		VerificationSummary  string                  `json:"verificationSummary,omitempty" maxLength:"1000"`
+		GitCommitSha         string                  `json:"gitCommitSha,omitempty" maxLength:"64"`
+		CompliedAdrCodes     []string                `json:"compliedAdrCodes,omitempty" maxItems:"20"`
 	}
 }
 
@@ -499,7 +504,7 @@ func (s *Server) mountKanban() {
 			Status: b.Status, Priority: b.Priority, AssigneeUserID: b.AssigneeUserID, AssigneeLabel: b.AssigneeLabel,
 			EpicCode: b.EpicCode, SprintCode: b.SprintCode, StoryPoints: b.StoryPoints,
 			DependsOnCodes: b.DependsOnCodes, ErdCodes: b.ErdCodes, ApiCodes: b.ApiCodes, DodChecklist: b.DodChecklist,
-			FrCodes: b.FrCodes, AdrCodes: b.AdrCodes, MockupCodes: b.MockupCodes,
+			FrCodes: b.FrCodes, AdrCodes: b.AdrCodes, MockupCodes: b.MockupCodes, Labels: b.Labels,
 		})
 		return ok(task), err
 	})
@@ -511,6 +516,22 @@ func (s *Server) mountKanban() {
 			AssigneeUserID: b.AssigneeUserID, AssigneeLabel: b.AssigneeLabel, ClearAssignee: b.ClearAssignee,
 			TouchedFiles: b.TouchedFiles, VerificationSummary: b.VerificationSummary, GitCommitSha: b.GitCommitSha,
 			CompliedAdrCodes: b.CompliedAdrCodes, ActorLabel: actor.Email,
+		}
+		if b.Title != nil {
+			ti.Title = *b.Title
+			ti.UpdateTitle = true
+		}
+		if b.DescriptionMd != nil {
+			ti.DescriptionMd = *b.DescriptionMd
+			ti.UpdateDescriptionMd = true
+		}
+		if b.AcceptanceCriteriaMd != nil {
+			ti.AcceptanceCriteriaMd = *b.AcceptanceCriteriaMd
+			ti.UpdateAcceptanceCriteriaMd = true
+		}
+		if b.Labels != nil {
+			ti.Labels = *b.Labels
+			ti.UpdateLabels = true
 		}
 		if b.EpicCode != nil {
 			ti.EpicCode = *b.EpicCode

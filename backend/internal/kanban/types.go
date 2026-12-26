@@ -155,6 +155,7 @@ type Task struct {
 	FrCodes              []string        `json:"frCodes"`
 	AdrCodes             []string        `json:"adrCodes"`
 	MockupCodes          []string        `json:"mockupCodes"`
+	Labels               []string        `json:"labels"`
 	TouchedFiles         []string        `json:"touchedFiles"`
 	VerificationSummary  string          `json:"verificationSummary"`
 	GitCommitSha         string          `json:"gitCommitSha"`
@@ -344,35 +345,44 @@ type CreateTaskInput struct {
 	FrCodes              []string
 	AdrCodes             []string
 	MockupCodes          []string
+	Labels               []string
 }
 
 type TransitionTaskInput struct {
-	Status              string
-	ExpectedVersion     int
-	BlockedReason       string
-	AssigneeUserID      string
-	AssigneeLabel       string
-	ClearAssignee       bool
-	EpicCode            string
-	UpdateEpicCode      bool
-	SprintCode          string
-	UpdateSprintCode    bool
-	StoryPoints         int
-	UpdateStoryPoints   bool
-	DependsOnCodes      []string
-	UpdateDependsOn     bool
-	ErdCodes            []string
-	UpdateErdCodes      bool
-	ApiCodes            []string
-	UpdateApiCodes      bool
-	DodChecklist        []ChecklistItem
-	UpdateDodChecklist  bool
-	TouchedFiles        []string
-	VerificationSummary string
-	GitCommitSha        string
-	CompliedAdrCodes    []string
-	ActorLabel          string
-	APIKeyPrefix        string
+	Status                     string
+	ExpectedVersion            int
+	BlockedReason              string
+	Title                      string
+	UpdateTitle                bool
+	DescriptionMd              string
+	UpdateDescriptionMd        bool
+	AcceptanceCriteriaMd       string
+	UpdateAcceptanceCriteriaMd bool
+	Labels                     []string
+	UpdateLabels               bool
+	AssigneeUserID             string
+	AssigneeLabel              string
+	ClearAssignee              bool
+	EpicCode                   string
+	UpdateEpicCode             bool
+	SprintCode                 string
+	UpdateSprintCode           bool
+	StoryPoints                int
+	UpdateStoryPoints          bool
+	DependsOnCodes             []string
+	UpdateDependsOn            bool
+	ErdCodes                   []string
+	UpdateErdCodes             bool
+	ApiCodes                   []string
+	UpdateApiCodes             bool
+	DodChecklist               []ChecklistItem
+	UpdateDodChecklist         bool
+	TouchedFiles               []string
+	VerificationSummary        string
+	GitCommitSha               string
+	CompliedAdrCodes           []string
+	ActorLabel                 string
+	APIKeyPrefix               string
 }
 
 type GitCommitInput struct {

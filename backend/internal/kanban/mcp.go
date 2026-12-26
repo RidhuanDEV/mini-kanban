@@ -124,7 +124,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			})
 		}
 		return map[string]any{
-			"project":          wb.Project,
+			"project": wb.Project,
 			"projectSettings": map[string]any{
 				"wipLimit":            wb.Project.WipLimit,
 				"figcraftDir":         wb.Project.FigcraftDir,
@@ -299,6 +299,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			FrCodes              []string        `json:"frCodes"`
 			AdrCodes             []string        `json:"adrCodes"`
 			MockupCodes          []string        `json:"mockupCodes"`
+			Labels               []string        `json:"labels"`
 			IdempotencyKey       string          `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
@@ -314,7 +315,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			AssigneeLabel: args.AssigneeLabel,
 			EpicCode:      args.EpicCode, SprintCode: args.SprintCode, StoryPoints: args.StoryPoints,
 			DependsOnCodes: args.DependsOnCodes, ErdCodes: args.ErdCodes, ApiCodes: args.ApiCodes, DodChecklist: args.DodChecklist,
-			FrCodes: args.FrCodes, AdrCodes: args.AdrCodes, MockupCodes: args.MockupCodes,
+			FrCodes: args.FrCodes, AdrCodes: args.AdrCodes, MockupCodes: args.MockupCodes, Labels: args.Labels,
 		}, key.Name, key.KeyPrefix)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
@@ -372,6 +373,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			Assignee   string `json:"assignee"`
 			SprintCode string `json:"sprintCode"`
 			EpicCode   string `json:"epicCode"`
+			Label      string `json:"label"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil {
 			return nil, &JSONRPCError{Code: -32602, Message: "Invalid filter parameters"}
@@ -381,6 +383,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
 		}
 		assigneeNeedle := strings.ToLower(strings.TrimSpace(args.Assignee))
+		labelNeedle := strings.ToLower(strings.TrimSpace(args.Label))
 		filtered := []Task{}
 		for _, t := range wb.Tasks {
 			if args.Status != "" && !strings.EqualFold(t.Status, args.Status) {
@@ -394,6 +397,18 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			}
 			if args.EpicCode != "" && !strings.EqualFold(t.EpicCode, args.EpicCode) {
 				continue
+			}
+			if labelNeedle != "" {
+				foundLabel := false
+				for _, lbl := range t.Labels {
+					if strings.EqualFold(strings.TrimSpace(lbl), labelNeedle) {
+						foundLabel = true
+						break
+					}
+				}
+				if !foundLabel {
+					continue
+				}
 			}
 			if assigneeNeedle != "" {
 				matchLabel := strings.Contains(strings.ToLower(t.AssigneeLabel), assigneeNeedle)
@@ -468,23 +483,27 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement"}
 		}
 		var args struct {
-			TaskCode            string          `json:"taskCode"`
-			Status              string          `json:"status"`
-			ExpectedVersion     int             `json:"expectedVersion"`
-			BlockedReason       string          `json:"blockedReason"`
-			AssigneeLabel       string          `json:"assigneeLabel"`
-			EpicCode            string          `json:"epicCode"`
-			SprintCode          string          `json:"sprintCode"`
-			StoryPoints         *int            `json:"storyPoints"`
-			DependsOnCodes      []string        `json:"dependsOnCodes"`
-			ErdCodes            []string        `json:"erdCodes"`
-			ApiCodes            []string        `json:"apiCodes"`
-			DodChecklist        []ChecklistItem `json:"dodChecklist"`
-			TouchedFiles        []string        `json:"touchedFiles"`
-			VerificationSummary string          `json:"verificationSummary"`
-			GitCommitSha        string          `json:"gitCommitSha"`
-			CompliedAdrCodes    []string        `json:"compliedAdrCodes"`
-			IdempotencyKey      string          `json:"idempotencyKey"`
+			TaskCode             string          `json:"taskCode"`
+			Status               string          `json:"status"`
+			ExpectedVersion      int             `json:"expectedVersion"`
+			BlockedReason        string          `json:"blockedReason"`
+			Title                *string         `json:"title"`
+			DescriptionMd        *string         `json:"descriptionMd"`
+			AcceptanceCriteriaMd *string         `json:"acceptanceCriteriaMd"`
+			Labels               *[]string       `json:"labels"`
+			AssigneeLabel        string          `json:"assigneeLabel"`
+			EpicCode             string          `json:"epicCode"`
+			SprintCode           string          `json:"sprintCode"`
+			StoryPoints          *int            `json:"storyPoints"`
+			DependsOnCodes       []string        `json:"dependsOnCodes"`
+			ErdCodes             []string        `json:"erdCodes"`
+			ApiCodes             []string        `json:"apiCodes"`
+			DodChecklist         []ChecklistItem `json:"dodChecklist"`
+			TouchedFiles         []string        `json:"touchedFiles"`
+			VerificationSummary  string          `json:"verificationSummary"`
+			GitCommitSha         string          `json:"gitCommitSha"`
+			CompliedAdrCodes     []string        `json:"compliedAdrCodes"`
+			IdempotencyKey       string          `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.TaskCode) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
 			return nil, &JSONRPCError{Code: -32602, Message: "taskCode, status, and idempotencyKey are required"}
@@ -520,7 +539,7 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 		if args.StoryPoints != nil {
 			spVal = *args.StoryPoints
 		}
-		updated, err := s.transitionTaskValidated(ctx, wb, args.TaskCode, TransitionTaskInput{
+		ti := TransitionTaskInput{
 			Status:              status,
 			ExpectedVersion:     args.ExpectedVersion,
 			BlockedReason:       args.BlockedReason,
@@ -546,7 +565,24 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			CompliedAdrCodes:    args.CompliedAdrCodes,
 			ActorLabel:          key.Name,
 			APIKeyPrefix:        key.KeyPrefix,
-		})
+		}
+		if args.Title != nil {
+			ti.Title = *args.Title
+			ti.UpdateTitle = true
+		}
+		if args.DescriptionMd != nil {
+			ti.DescriptionMd = *args.DescriptionMd
+			ti.UpdateDescriptionMd = true
+		}
+		if args.AcceptanceCriteriaMd != nil {
+			ti.AcceptanceCriteriaMd = *args.AcceptanceCriteriaMd
+			ti.UpdateAcceptanceCriteriaMd = true
+		}
+		if args.Labels != nil {
+			ti.Labels = *args.Labels
+			ti.UpdateLabels = true
+		}
+		updated, err := s.transitionTaskValidated(ctx, wb, args.TaskCode, ti)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32009, Message: err.Error()}
 		}
@@ -865,7 +901,7 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "get_kanban_board",
-			"description": "List Kanban cards in the bound project with optional status, taskType, assignee, sprintCode, and epicCode filters.",
+			"description": "List Kanban cards in the bound project with optional status, taskType, assignee, sprintCode, epicCode, and label filters.",
 			"annotations": map[string]any{"readOnlyHint": true},
 			"inputSchema": map[string]any{
 				"type": "object",
@@ -875,6 +911,7 @@ func mcpToolDefinitions() []map[string]any {
 					"assignee":   map[string]any{"type": "string"},
 					"sprintCode": map[string]any{"type": "string"},
 					"epicCode":   map[string]any{"type": "string"},
+					"label":      map[string]any{"type": "string"},
 				},
 				"additionalProperties": false,
 			},
@@ -939,6 +976,7 @@ func mcpToolDefinitions() []map[string]any {
 					"frCodes":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"adrCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"mockupCodes":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"labels":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"idempotencyKey":       map[string]any{"type": "string"},
 				},
 				"required":             []string{"title", "idempotencyKey"},
@@ -952,23 +990,27 @@ func mcpToolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"taskCode":            map[string]any{"type": "string"},
-					"status":              map[string]any{"type": "string", "enum": []string{"READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE"}},
-					"expectedVersion":     map[string]any{"type": "integer"},
-					"blockedReason":       map[string]any{"type": "string"},
-					"assigneeLabel":       map[string]any{"type": "string"},
-					"epicCode":            map[string]any{"type": "string"},
-					"sprintCode":          map[string]any{"type": "string"},
-					"storyPoints":         map[string]any{"type": "integer"},
-					"dependsOnCodes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"erdCodes":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"apiCodes":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"dodChecklist":        map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-					"touchedFiles":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"verificationSummary": map[string]any{"type": "string"},
-					"gitCommitSha":        map[string]any{"type": "string"},
-					"compliedAdrCodes":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"idempotencyKey":      map[string]any{"type": "string"},
+					"taskCode":             map[string]any{"type": "string"},
+					"status":               map[string]any{"type": "string", "enum": []string{"READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE"}},
+					"expectedVersion":      map[string]any{"type": "integer"},
+					"blockedReason":        map[string]any{"type": "string"},
+					"title":                map[string]any{"type": "string"},
+					"descriptionMd":        map[string]any{"type": "string"},
+					"acceptanceCriteriaMd": map[string]any{"type": "string"},
+					"labels":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"assigneeLabel":        map[string]any{"type": "string"},
+					"epicCode":             map[string]any{"type": "string"},
+					"sprintCode":           map[string]any{"type": "string"},
+					"storyPoints":          map[string]any{"type": "integer"},
+					"dependsOnCodes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"erdCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"apiCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"dodChecklist":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"touchedFiles":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"verificationSummary":  map[string]any{"type": "string"},
+					"gitCommitSha":         map[string]any{"type": "string"},
+					"compliedAdrCodes":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"idempotencyKey":       map[string]any{"type": "string"},
 				},
 				"required":             []string{"taskCode", "status", "idempotencyKey"},
 				"additionalProperties": false,

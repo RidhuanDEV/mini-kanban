@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -404,5 +405,31 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	ctxEnv := decodeRPC(t, status, body)
 	if ctxEnv.Error != nil || !strings.Contains(string(ctxEnv.Result), `"projectSettings"`) || !strings.Contains(string(ctxEnv.Result), `"FigCraft synced"`) {
 		t.Fatalf("get_project_context missing projectSettings: err=%+v result=%s", ctxEnv.Error, string(ctxEnv.Result))
+	}
+
+	// 13. Task labels + editable title/descriptionMd/acceptanceCriteriaMd + label filter via MCP.
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Tagged Auth Task","descriptionMd":"Initial description","labels":["backend","security"],"idempotencyKey":"lbl-create"}}}`)
+	lblCreateEnv := decodeRPC(t, status, body)
+	if lblCreateEnv.Error != nil || !strings.Contains(string(lblCreateEnv.Result), `"security"`) {
+		t.Fatalf("create_task with labels failed: err=%+v result=%s", lblCreateEnv.Error, string(lblCreateEnv.Result))
+	}
+	var createdTagged struct {
+		StructuredContent struct {
+			Task kanban.Task `json:"task"`
+		} `json:"structuredContent"`
+	}
+	if err = json.Unmarshal(lblCreateEnv.Result, &createdTagged); err != nil {
+		t.Fatal(err)
+	}
+	taggedCode := createdTagged.StructuredContent.Task.Code
+	status, body, _ = postMCP(t, client, mcpURL, roKey.PlaintextKey, `{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"get_kanban_board","arguments":{"label":"security"}}}`)
+	lblBoardEnv := decodeRPC(t, status, body)
+	if lblBoardEnv.Error != nil || !strings.Contains(string(lblBoardEnv.Result), taggedCode) || strings.Contains(string(lblBoardEnv.Result), `"TASK-1"`) {
+		t.Fatalf("get_kanban_board label filter failed: err=%+v result=%s", lblBoardEnv.Error, string(lblBoardEnv.Result))
+	}
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, fmt.Sprintf(`{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"%s","status":"READY","title":"Updated Tagged Task","descriptionMd":"Revised description","acceptanceCriteriaMd":"Given updated AC","labels":["backend","urgent"],"idempotencyKey":"lbl-update"}}}`, taggedCode))
+	lblUpdEnv := decodeRPC(t, status, body)
+	if lblUpdEnv.Error != nil || !strings.Contains(string(lblUpdEnv.Result), `"Updated Tagged Task"`) || !strings.Contains(string(lblUpdEnv.Result), `"Revised description"`) || !strings.Contains(string(lblUpdEnv.Result), `"urgent"`) {
+		t.Fatalf("update_task_progress text/labels failed: err=%+v result=%s", lblUpdEnv.Error, string(lblUpdEnv.Result))
 	}
 }

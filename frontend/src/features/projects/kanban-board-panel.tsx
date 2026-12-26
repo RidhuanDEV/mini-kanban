@@ -57,6 +57,39 @@ function splitCsv(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
+function splitLabels(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function toggleLabelInCsv(raw: string, target: string): string {
+  const current = splitLabels(raw);
+  const needle = target.trim().toLowerCase();
+  const exists = current.some((item) => item.toLowerCase() === needle);
+  const next = exists
+    ? current.filter((item) => item.toLowerCase() !== needle)
+    : [...current, target.trim()];
+  return next.join(", ");
+}
+
+function hasLabel(csv: string, target: string): boolean {
+  const needle = target.trim().toLowerCase();
+  return splitLabels(csv).some((item) => item.toLowerCase() === needle);
+}
+
 function parseTaskType(
   raw: string,
 ): "FEATURE" | "BUG" | "REFACTOR" | "DESIGN" | "CHORE" {
@@ -86,12 +119,16 @@ function CreateTaskDialog({
   members,
   epics,
   sprints,
+  defaultDodTemplate,
+  customLabels,
   onClose,
 }: {
   projectId: string;
   members: readonly ProjectMember[];
   epics: readonly Epic[];
   sprints: readonly Sprint[];
+  defaultDodTemplate: readonly string[];
+  customLabels: readonly string[];
   onClose: () => void;
 }) {
   const { notices } = useServices();
@@ -112,6 +149,7 @@ function CreateTaskDialog({
   const form = useAppForm({
     defaultValues: {
       title: "",
+      descriptionMd: "",
       taskType: "FEATURE",
       priority: "P1",
       assigneeUserId: "",
@@ -119,10 +157,11 @@ function CreateTaskDialog({
       epicCode: "",
       sprintCode: "",
       storyPoints: "0",
+      labelsCsv: "",
       dependsCsv: "",
       erdCsv: "",
       apiCsv: "",
-      dodText: "",
+      dodText: defaultDodTemplate.join("\n"),
       acceptanceCriteriaMd: "",
       frCsv: "",
       adrCsv: "",
@@ -135,10 +174,14 @@ function CreateTaskDialog({
       const pts = Number.parseInt(value.storyPoints, 10);
       const epicCode = value.epicCode.trim().toUpperCase();
       const sprintCode = value.sprintCode.trim().toUpperCase();
+      const labels = splitLabels(value.labelsCsv);
       const payload = {
         title: value.title.trim(),
         taskType: parseTaskType(value.taskType),
         priority: parsePriority(value.priority),
+        ...(value.descriptionMd.trim().length > 0
+          ? { descriptionMd: value.descriptionMd.trim() }
+          : {}),
         acceptanceCriteriaMd: value.acceptanceCriteriaMd.trim(),
         status:
           value.acceptanceCriteriaMd.trim().length > 0
@@ -149,6 +192,7 @@ function CreateTaskDialog({
         ...(epicCode.length > 0 ? { epicCode } : {}),
         ...(sprintCode.length > 0 ? { sprintCode } : {}),
         storyPoints: Number.isFinite(pts) && pts >= 0 && pts <= 100 ? pts : 0,
+        ...(labels.length > 0 ? { labels } : {}),
         dependsOnCodes: splitCsv(value.dependsCsv),
         erdCodes: splitCsv(value.erdCsv),
         apiCodes: splitCsv(value.apiCsv),
@@ -189,6 +233,9 @@ function CreateTaskDialog({
             }}
           >
             {(field) => <field.Text label="Judul Tiket" />}
+          </form.AppField>
+          <form.AppField name="descriptionMd">
+            {(field) => <field.LongText label="Deskripsi Tugas (Markdown)" />}
           </form.AppField>
           <form.AppField name="taskType">
             {(field) => (
@@ -278,6 +325,39 @@ function CreateTaskDialog({
               />
             )}
           </form.AppField>
+          <form.AppField name="labelsCsv">
+            {(field) => (
+              <div className="stack">
+                {customLabels.length > 0 && (
+                  <div
+                    className="row"
+                    role="region"
+                    aria-label="Pilih label proyek"
+                  >
+                    {customLabels.map((lbl) => (
+                      <Button
+                        key={lbl}
+                        variant={
+                          hasLabel(field.state.value, lbl) ? "primary" : "quiet"
+                        }
+                        onClick={() => {
+                          field.handleChange(
+                            toggleLabelInCsv(field.state.value, lbl),
+                          );
+                        }}
+                      >
+                        {lbl}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <field.Text
+                  label="Label Tiket (pisahkan koma)"
+                  hint="Opsional; klik chip proyek di atas atau ketik label (maks. 20)"
+                />
+              </div>
+            )}
+          </form.AppField>
           <form.AppField name="dependsCsv">
             {(field) => (
               <field.Text
@@ -304,7 +384,14 @@ function CreateTaskDialog({
           </form.AppField>
           <form.AppField name="dodText">
             {(field) => (
-              <field.LongText label="Definition of Done (1 checklist per baris; wajib selesai sebelum DONE)" />
+              <div className="stack">
+                <field.LongText label="Definition of Done (1 checklist per baris; wajib selesai sebelum DONE)" />
+                <p className="quiet">
+                  {defaultDodTemplate.length > 0
+                    ? "Diisi otomatis dari defaultDodTemplate proyek; dapat diubah sebelum disimpan."
+                    : "Tambahkan daftar periksa verifikasi bila diperlukan."}
+                </p>
+              </div>
             )}
           </form.AppField>
           <form.AppField name="mockupCsv">
@@ -321,12 +408,353 @@ function CreateTaskDialog({
   );
 }
 
+function TaskEditForm({
+  projectId,
+  item,
+  customLabels,
+  onSaved,
+  onCancel,
+}: {
+  projectId: string;
+  item: Task;
+  customLabels: readonly string[];
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const { notices } = useServices();
+  const transition = useAction(endpoints.projects.transitionTask);
+  const form = useAppForm({
+    defaultValues: {
+      title: item.title,
+      descriptionMd: item.descriptionMd,
+      acceptanceCriteriaMd: item.acceptanceCriteriaMd,
+      labelsCsv: item.labels.join(", "),
+    },
+    validationLogic: validation,
+    onSubmit: ({ value }) =>
+      settled(
+        transition.mutateAsync(
+          {
+            params: { id: projectId, taskId: item.code },
+            body: {
+              status: parseTaskStatus(item.status),
+              expectedVersion: item.version,
+              title: value.title.trim(),
+              descriptionMd: value.descriptionMd.trim(),
+              acceptanceCriteriaMd: value.acceptanceCriteriaMd.trim(),
+              labels: splitLabels(value.labelsCsv),
+            },
+          },
+          {
+            onSuccess: () => {
+              notices.success(`Detail ${item.code} diperbarui.`);
+              onSaved();
+            },
+          },
+        ),
+      ),
+  });
+
+  return (
+    <form.AppForm>
+      <form.Frame
+        submit="Simpan Perubahan"
+        failure={transition.error}
+        onCancel={onCancel}
+      >
+        <form.AppField
+          name="title"
+          validators={{
+            onDynamic: ({ value }) =>
+              value.trim().length === 0
+                ? { message: "Judul tiket wajib diisi" }
+                : undefined,
+          }}
+        >
+          {(field) => <field.Text label="Judul Tiket" />}
+        </form.AppField>
+        <form.AppField name="descriptionMd">
+          {(field) => <field.LongText label="Deskripsi Tugas (Markdown)" />}
+        </form.AppField>
+        <form.AppField name="acceptanceCriteriaMd">
+          {(field) => (
+            <field.LongText label="Kriteria Penerimaan (Gherkin / DoR)" />
+          )}
+        </form.AppField>
+        <form.AppField name="labelsCsv">
+          {(field) => (
+            <div className="stack">
+              {customLabels.length > 0 && (
+                <div
+                  className="row"
+                  role="region"
+                  aria-label="Pilih label proyek"
+                >
+                  {customLabels.map((lbl) => (
+                    <Button
+                      key={lbl}
+                      variant={
+                        hasLabel(field.state.value, lbl) ? "primary" : "quiet"
+                      }
+                      onClick={() => {
+                        field.handleChange(
+                          toggleLabelInCsv(field.state.value, lbl),
+                        );
+                      }}
+                    >
+                      {lbl}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <field.Text
+                label="Label Tiket (pisahkan koma)"
+                hint="Maks. 20 label, masing-masing maks. 40 karakter"
+              />
+            </div>
+          )}
+        </form.AppField>
+      </form.Frame>
+    </form.AppForm>
+  );
+}
+
+function TaskDetailDialog({
+  projectId,
+  item,
+  canMutate,
+  customLabels,
+  onInspectCapsule,
+  onClose,
+}: {
+  projectId: string;
+  item: Task;
+  canMutate: boolean;
+  customLabels: readonly string[];
+  onInspectCapsule: () => void;
+  onClose: () => void;
+}) {
+  const { notices } = useServices();
+  const transition = useAction(endpoints.projects.transitionTask);
+  const [editing, setEditing] = useState(false);
+  const dodDone = item.dodChecklist.filter((c) => c.done).length;
+  const dodTotal = item.dodChecklist.length;
+  const specChain = [
+    ...item.frCodes,
+    ...item.adrCodes,
+    ...item.erdCodes,
+    ...item.apiCodes,
+    ...item.mockupCodes,
+  ];
+  const agileMeta = [
+    item.epicCode,
+    item.sprintCode,
+    item.storyPoints > 0 ? `${item.storyPoints} pts` : "",
+  ]
+    .filter((v) => v.length > 0)
+    .join(" · ");
+
+  return (
+    <Dialog title={`${item.code} · ${item.title}`} onClose={onClose}>
+      {editing ? (
+        <TaskEditForm
+          projectId={projectId}
+          item={item}
+          customLabels={customLabels}
+          onSaved={() => {
+            setEditing(false);
+          }}
+          onCancel={() => {
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <div className="stack">
+          <div className="kanban-col-header">
+            <span className="mono">{`${item.taskType} · ${item.priority} · ${item.status}`}</span>
+            <span className="mono">{`v${item.version}`}</span>
+          </div>
+
+          <dl className="facts">
+            <div>
+              <dt>Deskripsi (descriptionMd)</dt>
+              <dd>
+                {item.descriptionMd.trim().length > 0
+                  ? item.descriptionMd
+                  : "Belum ada deskripsi."}
+              </dd>
+            </div>
+            <div>
+              <dt>Kriteria Penerimaan / Gherkin (acceptanceCriteriaMd)</dt>
+              <dd className="mono">
+                {item.acceptanceCriteriaMd.trim().length > 0
+                  ? item.acceptanceCriteriaMd
+                  : "Belum ada kriteria penerimaan."}
+              </dd>
+            </div>
+            <div>
+              <dt>Label</dt>
+              <dd className="mono">
+                {item.labels.length > 0
+                  ? item.labels.join(", ")
+                  : "Belum ada label."}
+              </dd>
+            </div>
+            <div>
+              <dt>Meta Agile &amp; Assignee</dt>
+              <dd className="mono">
+                {[
+                  agileMeta,
+                  item.assigneeLabel.length > 0
+                    ? `PIC: ${item.assigneeLabel}`
+                    : "Belum di-assign",
+                  item.claimedByAgent.length > 0
+                    ? `Lease: ${item.claimedByAgent}`
+                    : "",
+                ]
+                  .filter((v) => v.length > 0)
+                  .join(" · ")}
+              </dd>
+            </div>
+            {item.dependsOnCodes.length > 0 && (
+              <div>
+                <dt>Dependensi DAG (dependsOnCodes)</dt>
+                <dd className="mono">{item.dependsOnCodes.join(", ")}</dd>
+              </div>
+            )}
+            {item.blockedReason.length > 0 && (
+              <div>
+                <dt>Alasan BLOCKED</dt>
+                <dd className="field-error">{item.blockedReason}</dd>
+              </div>
+            )}
+            {item.driftStatus !== "CLEAN" && (
+              <div>
+                <dt>Status Drift</dt>
+                <dd className="mono">{item.driftStatus}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Rantai Spesifikasi</dt>
+              <dd className="mono">
+                {specChain.length === 0
+                  ? "Belum ada tautan spec."
+                  : specChain.join(" · ")}
+              </dd>
+            </div>
+            <div>
+              <dt>Waktu Siklus</dt>
+              <dd className="mono">
+                {[
+                  item.startedAt !== undefined && item.startedAt.length > 0
+                    ? `Mulai: ${item.startedAt}`
+                    : "",
+                  item.completedAt !== undefined && item.completedAt.length > 0
+                    ? `Selesai: ${item.completedAt}`
+                    : "",
+                  item.leaseExpiresAt !== undefined &&
+                  item.leaseExpiresAt.length > 0
+                    ? `Lease s/d: ${item.leaseExpiresAt}`
+                    : "",
+                ]
+                  .filter((v) => v.length > 0)
+                  .join(" · ") || "Belum dimulai"}
+              </dd>
+            </div>
+          </dl>
+
+          {dodTotal > 0 && (
+            <div className="stack">
+              <span className="mono">{`Definition of Done: ${dodDone}/${dodTotal}`}</span>
+              <ul className="dod-list">
+                {item.dodChecklist.map((entry) => (
+                  <li key={entry.id} className="dod-item">
+                    <Button
+                      variant={entry.done ? "primary" : "quiet"}
+                      disabled={!canMutate || transition.isPending}
+                      onClick={() => {
+                        const nextDod = item.dodChecklist.map((c) =>
+                          c.id === entry.id ? { ...c, done: !c.done } : c,
+                        );
+                        transition.mutate(
+                          {
+                            params: { id: projectId, taskId: item.code },
+                            body: {
+                              status: parseTaskStatus(item.status),
+                              expectedVersion: item.version,
+                              dodChecklist: nextDod,
+                            },
+                          },
+                          {
+                            onError: (err) => {
+                              notices.danger(describeError(err));
+                            },
+                          },
+                        );
+                      }}
+                    >
+                      {`${entry.done ? "[x]" : "[ ]"} ${entry.label}`}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <dl className="facts">
+            <div>
+              <dt>Implementation Receipt · File Disentuh</dt>
+              <dd className="mono">
+                {item.touchedFiles.length === 0
+                  ? "Belum ada receipt file."
+                  : item.touchedFiles.join(", ")}
+              </dd>
+            </div>
+            <div>
+              <dt>Ringkasan Verifikasi</dt>
+              <dd>
+                {item.verificationSummary.trim().length > 0
+                  ? item.verificationSummary
+                  : "Belum ada ringkasan verifikasi."}
+              </dd>
+            </div>
+            <div>
+              <dt>Commit SHA</dt>
+              <dd className="mono">
+                {item.gitCommitSha.trim().length > 0 ? item.gitCommitSha : "-"}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="actions">
+            <Button variant="quiet" onClick={onClose}>
+              Tutup
+            </Button>
+            {canMutate && (
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setEditing(true);
+                }}
+              >
+                Ubah Detail
+              </Button>
+            )}
+            <Button onClick={onInspectCapsule}>Lihat Kapsul MCP</Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 function TaskQuickActions({
   item,
   canMutate,
   pending,
   selected,
   onSelect,
+  onOpenDetail,
   onMove,
 }: {
   item: Task;
@@ -334,10 +762,14 @@ function TaskQuickActions({
   pending: boolean;
   selected: boolean;
   onSelect: () => void;
+  onOpenDetail: () => void;
   onMove: (next: TaskStatus) => void;
 }) {
   return (
     <div className="row">
+      <Button variant="quiet" onClick={onOpenDetail}>
+        Detail
+      </Button>
       <Button variant="quiet" onClick={onSelect}>
         {selected ? "Kapsul Aktif" : "Lihat Kapsul MCP"}
       </Button>
@@ -416,12 +848,14 @@ function TaskCard({
   canMutate,
   selected,
   onSelect,
+  onOpenDetail,
 }: {
   projectId: string;
   item: Task;
   canMutate: boolean;
   selected: boolean;
   onSelect: () => void;
+  onOpenDetail: () => void;
 }) {
   const { notices } = useServices();
   const transition = useAction(endpoints.projects.transitionTask);
@@ -489,6 +923,15 @@ function TaskCard({
       {agileMeta.length > 0 && (
         <span className="assignee-chip">{agileMeta}</span>
       )}
+      {item.labels.length > 0 && (
+        <div className="row" aria-label="Label tiket">
+          {item.labels.map((lbl) => (
+            <span key={lbl} className="assignee-chip">
+              {lbl}
+            </span>
+          ))}
+        </div>
+      )}
       {item.assigneeLabel.length > 0 && (
         <span className="assignee-chip">{`PIC: ${item.assigneeLabel}`}</span>
       )}
@@ -550,6 +993,7 @@ function TaskCard({
         pending={transition.isPending}
         selected={selected}
         onSelect={onSelect}
+        onOpenDetail={onOpenDetail}
         onMove={moveTo}
       />
     </article>
@@ -712,6 +1156,19 @@ function filterTasksBySprint(
   return tasks.filter((item) => item.sprintCode === sprintFilter);
 }
 
+function filterTasksByLabel(
+  tasks: readonly Task[],
+  labelFilter: string,
+): Task[] {
+  if (labelFilter === "ALL") {
+    return [...tasks];
+  }
+  const needle = labelFilter.trim().toLowerCase();
+  return tasks.filter((item) =>
+    item.labels.some((lbl) => lbl.trim().toLowerCase() === needle),
+  );
+}
+
 export function KanbanBoardPanel({
   workbench,
 }: {
@@ -723,24 +1180,37 @@ export function KanbanBoardPanel({
   const canMutate = workbench.viewerRole !== "VIEWER";
 
   const [creating, setCreating] = useState(false);
+  const [detailTaskCode, setDetailTaskCode] = useState<string | null>(null);
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [sprintFilter, setSprintFilter] = useState<string>("ALL");
+  const [labelFilter, setLabelFilter] = useState<string>("ALL");
   const firstCode = workbench.tasks[0]?.code ?? null;
   const [selectedTask, setSelectedTask] = useState<string | null>(firstCode);
   const activeTaskCode = selectedTask ?? firstCode;
+  const detailTask =
+    detailTaskCode === null
+      ? null
+      : (workbench.tasks.find((item) => item.code === detailTaskCode) ?? null);
   const activeSprintCode =
     workbench.sprints.find((sp) => sp.status === "ACTIVE")?.code ?? "";
+  const availableLabels = splitLabels(
+    [
+      ...workbench.project.customLabels,
+      ...workbench.tasks.flatMap((item) => item.labels),
+    ].join(", "),
+  );
 
   const sprintFiltered = filterTasksBySprint(
     workbench.tasks,
     sprintFilter,
     activeSprintCode,
   );
-  const filteredTasks = filterTasksByAssignee(
+  const assigneeFiltered = filterTasksByAssignee(
     sprintFiltered,
     assigneeFilter,
     myUserId,
   );
+  const filteredTasks = filterTasksByLabel(assigneeFiltered, labelFilter);
   const cancelledTasks = filteredTasks.filter(
     (item) => item.status === "CANCELLED",
   );
@@ -847,6 +1317,30 @@ export function KanbanBoardPanel({
         </div>
       )}
 
+      {availableLabels.length > 0 && (
+        <div className="row" role="region" aria-label="Filter Label">
+          <Button
+            variant={labelFilter === "ALL" ? "primary" : "quiet"}
+            onClick={() => {
+              setLabelFilter("ALL");
+            }}
+          >
+            Semua Label
+          </Button>
+          {availableLabels.map((lbl) => (
+            <Button
+              key={lbl}
+              variant={labelFilter === lbl ? "primary" : "quiet"}
+              onClick={() => {
+                setLabelFilter(lbl);
+              }}
+            >
+              {lbl}
+            </Button>
+          ))}
+        </div>
+      )}
+
       {workbench.tasks.length === 0 ? (
         <div className="panel state">
           <h2>Belum ada tiket di papan ini</h2>
@@ -893,6 +1387,9 @@ export function KanbanBoardPanel({
                           onSelect={() => {
                             setSelectedTask(item.code);
                           }}
+                          onOpenDetail={() => {
+                            setDetailTaskCode(item.code);
+                          }}
                         />
                       ))}
                     </div>
@@ -918,6 +1415,9 @@ export function KanbanBoardPanel({
                       onSelect={() => {
                         setSelectedTask(item.code);
                       }}
+                      onOpenDetail={() => {
+                        setDetailTaskCode(item.code);
+                      }}
                     />
                   ))}
                 </div>
@@ -940,8 +1440,26 @@ export function KanbanBoardPanel({
           members={workbench.members}
           epics={workbench.epics}
           sprints={workbench.sprints}
+          defaultDodTemplate={workbench.project.defaultDodTemplate}
+          customLabels={workbench.project.customLabels}
           onClose={() => {
             setCreating(false);
+          }}
+        />
+      )}
+
+      {detailTask !== null && (
+        <TaskDetailDialog
+          projectId={workbench.project.id}
+          item={detailTask}
+          canMutate={canMutate}
+          customLabels={workbench.project.customLabels}
+          onInspectCapsule={() => {
+            setSelectedTask(detailTask.code);
+            setDetailTaskCode(null);
+          }}
+          onClose={() => {
+            setDetailTaskCode(null);
           }}
         />
       )}

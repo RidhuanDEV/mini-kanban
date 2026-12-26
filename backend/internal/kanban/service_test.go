@@ -3,6 +3,7 @@ package kanban
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -516,5 +517,78 @@ func TestPerProjectSettingsAndIsolation(t *testing.T) {
 	}
 	if wbB.Project.FigcraftDir != "designs/shadow-beta" || wbB.Project.WipLimit != 2 || len(wbB.Project.DefaultDodTemplate) != 0 {
 		t.Fatalf("project B leaked project A settings: %+v", wbB.Project)
+	}
+}
+
+func TestTaskLabelsAndEditableDetails(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(NewMemoryRepository(), []byte("unit-test-pepper-at-least-32-bytes!!"))
+	owner := "00000000-0000-4000-8000-000000000401"
+	proj, err := svc.CreateProject(ctx, owner, CreateProjectInput{
+		Code:         "PARITY-1",
+		Name:         "Parity Project",
+		WipLimit:     3,
+		CustomLabels: []string{"backend", "security", "ui"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{
+		Title:                "Initial title",
+		DescriptionMd:        "Initial description",
+		AcceptanceCriteriaMd: "Initial AC",
+		Status:               "READY",
+		Labels:               []string{"backend", "security", "backend"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.Labels) != 2 || task.Labels[0] != "backend" || task.Labels[1] != "security" {
+		t.Fatalf("expected deduplicated labels [backend security], got %v", task.Labels)
+	}
+
+	// Update title, descriptionMd, acceptanceCriteriaMd, and labels via TransitionTask.
+	updated, err := svc.TransitionTask(ctx, owner, proj.ID, task.Code, TransitionTaskInput{
+		Status:                     "READY",
+		ExpectedVersion:            task.Version,
+		Title:                      "Renamed title",
+		UpdateTitle:                true,
+		DescriptionMd:              "Updated markdown body",
+		UpdateDescriptionMd:        true,
+		AcceptanceCriteriaMd:       "Given updated AC",
+		UpdateAcceptanceCriteriaMd: true,
+		Labels:                     []string{"ui", "security"},
+		UpdateLabels:               true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "Renamed title" || updated.DescriptionMd != "Updated markdown body" || updated.AcceptanceCriteriaMd != "Given updated AC" {
+		t.Fatalf("expected updated task text fields, got %+v", updated)
+	}
+	if len(updated.Labels) != 2 || updated.Labels[0] != "ui" || updated.Labels[1] != "security" {
+		t.Fatalf("expected updated labels [ui security], got %v", updated.Labels)
+	}
+
+	// Validation bounds: blank title, >20 labels, >40-char label must fail.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, task.Code, TransitionTaskInput{
+		Status: "READY", Title: "   ", UpdateTitle: true,
+	}); err == nil {
+		t.Fatal("expected blank title update to be rejected")
+	}
+	tooMany := make([]string, 21)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("lbl-%d", i)
+	}
+	if _, err = svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{
+		Title: "Too many labels", Status: "BACKLOG", Labels: tooMany,
+	}); err == nil {
+		t.Fatal("expected >20 labels to be rejected")
+	}
+	if _, err = svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{
+		Title: "Long label", Status: "BACKLOG", Labels: []string{strings.Repeat("a", 41)},
+	}); err == nil {
+		t.Fatal("expected >40-char label to be rejected")
 	}
 }

@@ -213,6 +213,62 @@ func TestPostgresRepositoryTeamAndIdempotency(t *testing.T) {
 		t.Fatalf("Postgres project settings mismatch: %+v", updatedProj)
 	}
 
+	// Verify Task labels + editable text fields persistence in Postgres v10.
+	lblTask, err := svc.CreateTask(ctx, memberID, proj.ID, CreateTaskInput{
+		Title:                "Task with Postgres labels",
+		DescriptionMd:        "Initial Postgres description",
+		AcceptanceCriteriaMd: "Initial Postgres AC",
+		Status:               "READY",
+		Labels:               []string{"core", "mcp", "core"},
+	})
+	if err != nil {
+		t.Fatalf("Postgres CreateTask labels: %v", err)
+	}
+	if len(lblTask.Labels) != 2 || lblTask.Labels[0] != "core" || lblTask.Labels[1] != "mcp" {
+		t.Fatalf("Postgres CreateTask labels mismatch: %v", lblTask.Labels)
+	}
+	claimed, err := svc.Repo.ClaimTaskLease(ctx, proj.ID, lblTask.Code, "pg-agent", "", "", time.Now().UTC().Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("Postgres ClaimTaskLease labels: %v", err)
+	}
+	if len(claimed.Labels) != 2 {
+		t.Fatalf("Postgres ClaimTaskLease lost labels: %v", claimed.Labels)
+	}
+	editedTask, err := svc.TransitionTask(ctx, memberID, proj.ID, lblTask.Code, TransitionTaskInput{
+		Status:                     "IN_PROGRESS",
+		ExpectedVersion:            claimed.Version,
+		Title:                      "Task renamed in Postgres",
+		UpdateTitle:                true,
+		DescriptionMd:              "Edited Postgres description",
+		UpdateDescriptionMd:        true,
+		AcceptanceCriteriaMd:       "Edited Postgres AC",
+		UpdateAcceptanceCriteriaMd: true,
+		Labels:                     []string{"security", "mcp"},
+		UpdateLabels:               true,
+	})
+	if err != nil {
+		t.Fatalf("Postgres TransitionTask edit/labels: %v", err)
+	}
+	if editedTask.Title != "Task renamed in Postgres" || editedTask.DescriptionMd != "Edited Postgres description" || editedTask.AcceptanceCriteriaMd != "Edited Postgres AC" {
+		t.Fatalf("Postgres TransitionTask text mismatch: %+v", editedTask)
+	}
+	if len(editedTask.Labels) != 2 || editedTask.Labels[0] != "security" || editedTask.Labels[1] != "mcp" {
+		t.Fatalf("Postgres TransitionTask labels mismatch: %v", editedTask.Labels)
+	}
+	wbAfter, err := svc.GetWorkbench(ctx, ownerID, proj.ID)
+	if err != nil {
+		t.Fatalf("Postgres GetWorkbench after v10 edit: %v", err)
+	}
+	foundEdited := false
+	for _, tk := range wbAfter.Tasks {
+		if tk.Code == lblTask.Code {
+			foundEdited = tk.Title == "Task renamed in Postgres" && len(tk.Labels) == 2 && tk.Labels[0] == "security"
+		}
+	}
+	if !foundEdited {
+		t.Fatalf("Postgres GetWorkbench did not round-trip v10 edited task fields")
+	}
+
 	if err = svc.RemoveProjectMember(ctx, ownerID, proj.ID, memberID); err != nil {
 		t.Fatal(err)
 	}

@@ -510,6 +510,7 @@ func (m *MemoryRepository) AcceptADRAndApplyImpact(_ context.Context, projectID 
 					FrCodes:              append([]string{}, existingTask.FrCodes...),
 					AdrCodes:             newAdrs,
 					MockupCodes:          append([]string{}, existingTask.MockupCodes...),
+					Labels:               []string{},
 					TouchedFiles:         append([]string{}, existingTask.TouchedFiles...),
 					UpdatedAt:            now,
 				}
@@ -582,6 +583,7 @@ func (m *MemoryRepository) CreateTask(_ context.Context, projectID string, in Cr
 		FrCodes:              dedupStrings(in.FrCodes),
 		AdrCodes:             dedupStrings(in.AdrCodes),
 		MockupCodes:          dedupStrings(in.MockupCodes),
+		Labels:               dedupStrings(in.Labels),
 		TouchedFiles:         []string{},
 		UpdatedAt:            now,
 	}
@@ -699,6 +701,18 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 	}
 	if in.UpdateDodChecklist {
 		task.DodChecklist = cloneChecklist(in.DodChecklist)
+	}
+	if in.UpdateTitle {
+		task.Title = in.Title
+	}
+	if in.UpdateDescriptionMd {
+		task.DescriptionMd = in.DescriptionMd
+	}
+	if in.UpdateAcceptanceCriteriaMd {
+		task.AcceptanceCriteriaMd = in.AcceptanceCriteriaMd
+	}
+	if in.UpdateLabels {
+		task.Labels = dedupStrings(in.Labels)
 	}
 	if in.Status == "IN_PROGRESS" && task.StartedAt == nil {
 		task.StartedAt = &now

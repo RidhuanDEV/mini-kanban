@@ -1,8 +1,15 @@
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
+import { transitionTask } from "@/core/api/schemas";
 import { fakeBackend, ID, ME, ok, refused } from "@/core/test/backend";
 import { createAppRouter } from "./router";
 import { createServices } from "./services";
@@ -125,14 +132,14 @@ describe("app", () => {
       requireFigcraftOnUi: true,
       repoUrl: "https://github.com/example/mk-core.git",
       defaultBranch: "main",
-      defaultDodTemplate: ["Unit test pass"],
+      defaultDodTemplate: ["Unit test pass", "FigCraft synced"],
       leaseTtlMinutes: 30,
-      customLabels: ["core"],
+      customLabels: ["core", "security"],
       taskCount: 1,
       activeAdrs: 1,
       driftCount: 1,
     };
-    const taskItem = {
+    let taskItem = {
       id: ID,
       code: "TASK-40",
       taskType: "REFACTOR",
@@ -150,6 +157,7 @@ describe("app", () => {
       frCodes: ["FR-AUTH-001"],
       adrCodes: ["ADR-008"],
       mockupCodes: ["MOCK-001"],
+      labels: ["core"],
       touchedFiles: ["frontend/src/auth/sessionClient.ts"],
       verificationSummary: "",
       gitCommitSha: "",
@@ -300,6 +308,21 @@ describe("app", () => {
           apiKeys: [],
           auditLogs: [],
         }),
+      [`PATCH /api/projects/${ID}/tasks/TASK-40`]: (call) => {
+        const parsed = transitionTask.safeParse(call.body);
+        if (parsed.success) {
+          taskItem = {
+            ...taskItem,
+            title: parsed.data.title ?? taskItem.title,
+            descriptionMd: parsed.data.descriptionMd ?? taskItem.descriptionMd,
+            acceptanceCriteriaMd:
+              parsed.data.acceptanceCriteriaMd ?? taskItem.acceptanceCriteriaMd,
+            labels: parsed.data.labels ?? taskItem.labels,
+            version: taskItem.version + 1,
+          };
+        }
+        return ok(taskItem);
+      },
       [`GET /api/projects/${ID}/tasks/TASK-40/capsule`]: () =>
         ok({
           task: taskItem,
@@ -345,7 +368,66 @@ describe("app", () => {
       }),
     ).toBeVisible();
     expect(await screen.findByText("ADR-002")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Detail" }));
+    expect(
+      await screen.findByRole("dialog", {
+        name: /TASK-40 · Migrasi sesi token dari LocalStorage ke HttpOnly Cookie/,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("Auto-spawned by ADR-008")).toBeVisible();
+    expect(screen.getByText("Use HttpOnly cookie")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
+
+    // Edit title, descriptionMd, acceptanceCriteriaMd, and labels in TaskDetailDialog.
+    await userEvent.click(screen.getByRole("button", { name: "Ubah Detail" }));
+    const editDialog = await screen.findByRole("dialog");
+    const editTitle = await within(editDialog).findByLabelText("Judul Tiket");
+    await userEvent.clear(editTitle);
+    await userEvent.type(editTitle, "Migrasi Cookie HttpOnly Selesai");
+    const editDesc = within(editDialog).getByLabelText(
+      "Deskripsi Tugas (Markdown)",
+    );
+    await userEvent.clear(editDesc);
+    await userEvent.type(editDesc, "Deskripsi diperbarui via Ubah Detail");
+    await userEvent.click(
+      within(editDialog).getByRole("button", { name: "security" }),
+    );
+    await userEvent.click(
+      within(editDialog).getByRole("button", { name: "Simpan Perubahan" }),
+    );
+    expect(
+      await screen.findByText("Deskripsi diperbarui via Ubah Detail"),
+    ).toBeVisible();
+    expect(screen.getByText("core, security")).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Tutup" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Label filter bar filters tasks accurately.
+    const labelFilter = screen.getByRole("region", { name: "Filter Label" });
+    await userEvent.click(
+      within(labelFilter).getByRole("button", { name: "security" }),
+    );
+    const board = screen.getByLabelText("6 Kolom Kanban");
+    expect(
+      within(board).getByText(/Migrasi Cookie HttpOnly Selesai/),
+    ).toBeVisible();
+    await userEvent.click(
+      within(labelFilter).getByRole("button", { name: "Semua Label" }),
+    );
+
+    // CreateTaskDialog prefills project defaultDodTemplate lines.
+    await userEvent.click(screen.getByRole("button", { name: "Buat Tiket" }));
+    const createDialog = await screen.findByRole("dialog", {
+      name: "Buat Tiket Kanban",
+    });
+    expect(
+      within(createDialog).getByLabelText(/Definition of Done/),
+    ).toHaveValue("Unit test pass\nFigCraft synced");
+    await userEvent.click(
+      within(createDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     await userEvent.click(
       screen.getByRole("button", { name: /3\. ERD & API Contracts/ }),
