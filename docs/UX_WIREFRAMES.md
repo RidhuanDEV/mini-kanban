@@ -39,6 +39,13 @@
 | `01 Papan Kanban & Kapsul MCP` | `States — 01 Empty, Loading & 409 ADR Conflict` | `200` | `480 x 844` | First-run Empty State + CTA, Skeleton Loading State sesuai geometri kartu, dan Error `HTTP 409 Conflict` yang menjaga draf input. |
 | `02 Living Spec & ADR Impact Engine` | `Desktop — 02 Living Spec & ADR Impact Engine` | `219` | `1440 x 960` | Skor `99/100` (`0 high, 0 medium`). Three-pane workbench: Sidebar + Indeks PRD/SRS/ADR + Editor ADR-008 dengan tabel **Pratinjau Blast Radius Otomatis** & persetujuan HITL. |
 | `03 Mockup Contract & MCP API Keys` | `Desktop — 03 Mockup Contract & MCP API Keys` | `286` | `1440 x 960` | Skor `99/100` (`0 high, 0 medium`). Banner *One-Time API Key Reveal*, daftar key aktif vs `REVOKED`, JSON snippet MCP host, log audit mutasi agent, dan kontrak 5-State `MOCK-002 v2`. |
+| `04 Living ERD & API Contracts` | `Desktop — 04 Living ERD Visualizer & API Contracts` | `352` | `1440 x 960` | Skor `95/100` (`0 high, 0 medium`). Kanvas SVG ERD interaktif (`app_users`, `mk_sprints`, `mk_tasks` RLS ON + `1:N`), zoom `75%/100%/125%`, salin Mermaid, inspektor entitas (`SPEC_UPDATED` drift alert), dan tabel Living API Contracts (`MOCK-* <-> API-* <-> ERD-*`). |
+| `04 Living ERD & API Contracts` | `States — 04 ERD Empty & Breaking Drift` | `450` | `480 x 640` | First-run Empty State (`upsert_erd_entity` CTA) dan alert Breaking Schema Drift (`SPEC_UPDATED` pada tiket `DONE` tertaut). |
+| `05 Agile Scrum, RTM & Metrics` | `Desktop — 05 Agile Scrum, RTM & Metrics` | `462` | `1440 x 960` | Skor `97/100` (`0 high, 0 medium`). 4 kartu metrik (`Sprint Aktif`, `Cycle Time`, `Rasio REFACTOR`, `Cakupan RTM`), grafik Burndown & Velocity, Epics & Sprints (maks 1 `ACTIVE` + Retro), dan tabel RTM nyata. |
+| `06 Kanban 6-Kolom, DAG-DoD & Tim` | `Desktop — 06 Papan Kanban 6-Kolom, DAG & DoD` | `567` | `1440 x 960` | Skor `96/100` (`0 high, 0 medium`). Filter Sprint & Assignee, 6 kolom (`BACKLOG`, `READY`, `IN_PROGRESS`, `BLOCKED`, `IN_REVIEW`, `DONE`) + `Arsip CANCELLED`, badge Story Points/Epic/Dependensi/DoD, badge `Live SSE`, dan Kapsul MCP v2 (`ERD-*`, `API-*`, guard DAG `409`). |
+| `06 Kanban 6-Kolom, DAG-DoD & Tim` | `Desktop — 06B Tim RBAC & PROGRESS.md` | `653` | `1440 x 680` | Skor `100/100` (`0 high, 0 medium`). Daftar anggota 4 peran (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) dengan proteksi last-owner dan pratinjau snapshot `docs/PROGRESS.md` bebas rahasia. |
+
+> **Catatan Alur UX v2 (`01-UX-Flow-Mini-Kanban.figcraft`):** Halaman `02 Flow v2 — Agile Scrum, ERD, API & SSE` (`page id: 75`) telah ditambahkan secara non-destruktif (halaman `Page 1` lama tetap dipertahankan) untuk memetakan alur 15 MCP tools termasuk Living ERD, API Contracts, sinkronisasi FigCraft, Sprint/DAG/DoD guard, dan Live SSE.
 
 ---
 
