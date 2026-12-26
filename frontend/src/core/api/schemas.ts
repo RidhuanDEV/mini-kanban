@@ -204,6 +204,98 @@ export const acceptAdr = z.strictObject({
   idempotencyKey: z.string().trim().max(120).optional(),
 });
 
+export const checklistItem = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(240),
+  done: z.boolean(),
+});
+
+export const erdColumn = z.strictObject({
+  name: z.string().trim().min(1).max(64),
+  dataType: z.string().trim().min(1).max(64),
+  primaryKey: z.boolean(),
+  foreignKey: z.string().trim().max(120),
+  nullable: z.boolean(),
+  unique: z.boolean(),
+  defaultVal: z.string().trim().max(120),
+});
+
+export const erdIndex = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  columns: z.array(z.string().trim().min(1)).max(16),
+  unique: z.boolean(),
+  where: z.string().trim().max(240),
+});
+
+export const erdRelation = z.strictObject({
+  targetEntity: z.string().trim().min(1).max(64),
+  cardinality: z.enum(["1:1", "1:N", "N:M"]),
+  label: z.string().trim().max(80),
+});
+
+export const upsertEpic = z.strictObject({
+  code: z.string().trim().max(32).optional(),
+  title: nameUpTo(LIMITS.docTitle),
+  descriptionMd: z.string().trim().max(8000).optional(),
+  status: z.enum(["OPEN", "IN_PROGRESS", "DONE", "CANCELLED"]).optional(),
+  priority: z.enum(["P0", "P1", "P2"]).optional(),
+});
+
+export const upsertSprint = z.strictObject({
+  code: z.string().trim().max(32).optional(),
+  name: nameUpTo(LIMITS.projectName),
+  goalMd: z.string().trim().max(4000).optional(),
+  status: z.enum(["PLANNING", "ACTIVE", "CLOSED"]).optional(),
+  startDate: z.string().trim().max(20).optional(),
+  endDate: z.string().trim().max(20).optional(),
+  capacityPoints: z.int().min(0).max(500).optional(),
+  retroSummaryMd: z.string().trim().max(8000).optional(),
+  retroActions: z.array(z.string().trim().min(1).max(240)).max(40).optional(),
+});
+
+export const upsertErdEntity = z.strictObject({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(5)
+    .max(44)
+    .regex(/^ERD-[A-Z0-9_-]{2,40}$/, "Use format ERD-USERS"),
+  tableName: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2)
+    .max(63)
+    .regex(/^[a-z][a-z0-9_]{1,62}$/, "Use lowercase snake_case"),
+  descriptionMd: z.string().trim().max(4000).optional(),
+  rlsEnabled: z.boolean(),
+  columns: z.array(erdColumn).max(80),
+  indexes: z.array(erdIndex).max(40).optional(),
+  relations: z.array(erdRelation).max(40).optional(),
+  posX: z.int().optional(),
+  posY: z.int().optional(),
+});
+
+export const upsertApiContract = z.strictObject({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(5)
+    .max(44)
+    .regex(/^API-[A-Z0-9-]{2,40}$/, "Use format API-AUTH-LOGIN"),
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  path: z.string().trim().min(1).max(200),
+  summary: z.string().trim().min(1).max(240),
+  authPolicy: z.string().trim().max(120).optional(),
+  requestSchemaMd: z.string().trim().max(8000).optional(),
+  responseSchemaMd: z.string().trim().max(8000).optional(),
+  errorCodes: z.array(z.int().min(100).max(599)).max(20).optional(),
+  frCodes: z.array(z.string()).max(20).optional(),
+  erdCodes: z.array(z.string()).max(20).optional(),
+});
+
 export const newTask = z.strictObject({
   taskType: z
     .enum(["FEATURE", "BUG", "REFACTOR", "DESIGN", "CHORE"])
@@ -215,6 +307,13 @@ export const newTask = z.strictObject({
   priority: z.enum(["P0", "P1", "P2"]).optional(),
   assigneeUserId: z.string().trim().max(64).optional(),
   assigneeLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
+  epicCode: z.string().trim().max(32).optional(),
+  sprintCode: z.string().trim().max(32).optional(),
+  storyPoints: z.int().min(0).max(100).optional(),
+  dependsOnCodes: z.array(z.string()).max(20).optional(),
+  erdCodes: z.array(z.string()).max(20).optional(),
+  apiCodes: z.array(z.string()).max(20).optional(),
+  dodChecklist: z.array(checklistItem).max(30).optional(),
   frCodes: z.array(z.string()).max(20).optional(),
   adrCodes: z.array(z.string()).max(20).optional(),
   mockupCodes: z.array(z.string()).max(20).optional(),
@@ -235,6 +334,13 @@ export const transitionTask = z.strictObject({
   assigneeUserId: z.string().trim().max(64).optional(),
   assigneeLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
   clearAssignee: z.boolean().optional(),
+  epicCode: z.string().trim().max(32).optional(),
+  sprintCode: z.string().trim().max(32).optional(),
+  storyPoints: z.int().min(0).max(100).optional(),
+  dependsOnCodes: z.array(z.string()).max(20).optional(),
+  erdCodes: z.array(z.string()).max(20).optional(),
+  apiCodes: z.array(z.string()).max(20).optional(),
+  dodChecklist: z.array(checklistItem).max(30).optional(),
   touchedFiles: z.array(z.string()).max(100).optional(),
   verificationSummary: z.string().trim().max(1000).optional(),
   gitCommitSha: z.string().trim().max(64).optional(),
@@ -362,6 +468,119 @@ export const mockupArtifact = z.object({
   version: z.int(),
 });
 
+export const checklistItemReply = z.object({
+  id: z.string(),
+  label: z.string(),
+  done: z.boolean(),
+});
+
+export const epic = z.object({
+  id: z.guid(),
+  code: z.string(),
+  title: z.string(),
+  descriptionMd: z.string(),
+  status: z.string(),
+  priority: z.string(),
+});
+
+export const sprint = z.object({
+  id: z.guid(),
+  code: z.string(),
+  name: z.string(),
+  goalMd: z.string(),
+  status: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
+  capacityPoints: z.int(),
+  retroSummaryMd: z.string(),
+  retroActions: z.array(z.string()),
+});
+
+export const erdEntity = z.object({
+  id: z.guid(),
+  code: z.string(),
+  tableName: z.string(),
+  descriptionMd: z.string(),
+  rlsEnabled: z.boolean(),
+  columns: z.array(
+    z.object({
+      name: z.string(),
+      dataType: z.string(),
+      primaryKey: z.boolean(),
+      foreignKey: z.string(),
+      nullable: z.boolean(),
+      unique: z.boolean(),
+      defaultVal: z.string(),
+    }),
+  ),
+  indexes: z.array(
+    z.object({
+      name: z.string(),
+      columns: z.array(z.string()),
+      unique: z.boolean(),
+      where: z.string(),
+    }),
+  ),
+  relations: z.array(
+    z.object({
+      targetEntity: z.string(),
+      cardinality: z.string(),
+      label: z.string(),
+    }),
+  ),
+  posX: z.int(),
+  posY: z.int(),
+  version: z.int(),
+});
+
+export const apiContract = z.object({
+  id: z.guid(),
+  code: z.string(),
+  method: z.string(),
+  path: z.string(),
+  summary: z.string(),
+  authPolicy: z.string(),
+  requestSchemaMd: z.string(),
+  responseSchemaMd: z.string(),
+  errorCodes: z.array(z.int()),
+  frCodes: z.array(z.string()),
+  erdCodes: z.array(z.string()),
+  version: z.int(),
+});
+
+export const sprintMetrics = z.object({
+  activeSprintCode: z.string(),
+  totalPoints: z.int(),
+  completedPoints: z.int(),
+  remainingPoints: z.int(),
+  avgCycleTimeHrs: z.number(),
+  refactorRatioPct: z.number(),
+  rtmCoveragePct: z.number(),
+  burndown: z.array(
+    z.object({ day: z.int(), ideal: z.int(), remaining: z.int() }),
+  ),
+  velocity: z.array(
+    z.object({
+      sprintCode: z.string(),
+      committed: z.int(),
+      completed: z.int(),
+    }),
+  ),
+});
+
+export const rtmRow = z.object({
+  frCode: z.string(),
+  frTitle: z.string(),
+  priority: z.string(),
+  apiCodes: z.array(z.string()),
+  erdCodes: z.array(z.string()),
+  mockCodes: z.array(z.string()),
+  taskCodes: z.array(z.string()),
+  doneTasks: z.int(),
+  totalTasks: z.int(),
+  status: z.string(),
+});
+
 export const task = z.object({
   id: z.guid(),
   code: z.string(),
@@ -378,6 +597,15 @@ export const task = z.object({
   leaseExpiresAt: z.string().optional(),
   assigneeUserId: z.string(),
   assigneeLabel: z.string(),
+  epicCode: z.string().default(""),
+  sprintCode: z.string().default(""),
+  storyPoints: z.int().default(0),
+  dependsOnCodes: z.array(z.string()).default([]),
+  erdCodes: z.array(z.string()).default([]),
+  apiCodes: z.array(z.string()).default([]),
+  dodChecklist: z.array(checklistItemReply).default([]),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
   frCodes: z.array(z.string()),
   adrCodes: z.array(z.string()),
   mockupCodes: z.array(z.string()),
@@ -434,7 +662,23 @@ export const projectWorkbench = z.object({
   requirements: z.array(requirementNode),
   adrs: z.array(adr),
   mockups: z.array(mockupArtifact),
+  epics: z.array(epic).default([]),
+  sprints: z.array(sprint).default([]),
+  erdEntities: z.array(erdEntity).default([]),
+  apiContracts: z.array(apiContract).default([]),
   tasks: z.array(task),
+  metrics: sprintMetrics.default({
+    activeSprintCode: "",
+    totalPoints: 0,
+    completedPoints: 0,
+    remainingPoints: 0,
+    avgCycleTimeHrs: 0,
+    refactorRatioPct: 0,
+    rtmCoveragePct: 0,
+    burndown: [],
+    velocity: [],
+  }),
+  rtm: z.array(rtmRow).default([]),
   apiKeys: z.array(apiKeyView),
   auditLogs: z.array(agentAuditEntry),
 });
@@ -471,6 +715,9 @@ export const taskCapsule = z.object({
   excludedSupersededAdrs: z.array(z.string()),
   requirements: z.array(requirementNode),
   mockups: z.array(mockupArtifact),
+  erdEntities: z.array(erdEntity).default([]),
+  apiContracts: z.array(apiContract).default([]),
+  blockedByDependencies: z.array(z.string()).default([]),
   payloadBytes: z.int(),
 });
 
@@ -513,3 +760,10 @@ export type ProjectMember = z.output<typeof projectMember>;
 export type ProgressMarkdownResult = z.output<typeof progressMarkdownResult>;
 export type ADRImpactPreview = z.output<typeof adrImpactPreview>;
 export type TaskCapsule = z.output<typeof taskCapsule>;
+export type Epic = z.output<typeof epic>;
+export type Sprint = z.output<typeof sprint>;
+export type ERDEntity = z.output<typeof erdEntity>;
+export type APIContract = z.output<typeof apiContract>;
+export type ChecklistItem = z.output<typeof checklistItemReply>;
+export type SprintMetrics = z.output<typeof sprintMetrics>;
+export type RTMRow = z.output<typeof rtmRow>;

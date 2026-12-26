@@ -3,6 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"minikanban/backend/internal/kanban"
@@ -95,20 +99,89 @@ type RemoveMemberHTTPInput struct {
 	UserID string `path:"userId" format:"uuid"`
 }
 
+type UpsertEpicHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Code          string `json:"code,omitempty" maxLength:"32"`
+		Title         string `json:"title" minLength:"1" maxLength:"200"`
+		DescriptionMd string `json:"descriptionMd,omitempty" maxLength:"8000"`
+		Status        string `json:"status,omitempty" enum:"OPEN,IN_PROGRESS,DONE,CANCELLED"`
+		Priority      string `json:"priority,omitempty" enum:"P0,P1,P2"`
+	}
+}
+
+type UpsertSprintHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Code           string   `json:"code,omitempty" maxLength:"32"`
+		Name           string   `json:"name" minLength:"1" maxLength:"140"`
+		GoalMd         string   `json:"goalMd,omitempty" maxLength:"4000"`
+		Status         string   `json:"status,omitempty" enum:"PLANNING,ACTIVE,CLOSED"`
+		StartDate      string   `json:"startDate,omitempty" maxLength:"20"`
+		EndDate        string   `json:"endDate,omitempty" maxLength:"20"`
+		CapacityPoints int      `json:"capacityPoints,omitempty" minimum:"0" maximum:"500"`
+		RetroSummaryMd string   `json:"retroSummaryMd,omitempty" maxLength:"8000"`
+		RetroActions   []string `json:"retroActions,omitempty" maxItems:"40"`
+	}
+}
+
+type UpsertERDHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Code          string               `json:"code" minLength:"5" maxLength:"44"`
+		TableName     string               `json:"tableName" minLength:"2" maxLength:"63"`
+		DescriptionMd string               `json:"descriptionMd,omitempty" maxLength:"4000"`
+		RLSEnabled    bool                 `json:"rlsEnabled"`
+		Columns       []kanban.ERDColumn   `json:"columns" maxItems:"80"`
+		Indexes       []kanban.ERDIndex    `json:"indexes,omitempty" maxItems:"40"`
+		Relations     []kanban.ERDRelation `json:"relations,omitempty" maxItems:"40"`
+		PosX          int                  `json:"posX,omitempty"`
+		PosY          int                  `json:"posY,omitempty"`
+	}
+}
+
+type UpsertAPIContractHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Code             string   `json:"code" minLength:"5" maxLength:"44"`
+		Method           string   `json:"method" enum:"GET,POST,PUT,PATCH,DELETE"`
+		Path             string   `json:"path" minLength:"1" maxLength:"200"`
+		Summary          string   `json:"summary" minLength:"1" maxLength:"240"`
+		AuthPolicy       string   `json:"authPolicy,omitempty" maxLength:"120"`
+		RequestSchemaMd  string   `json:"requestSchemaMd,omitempty" maxLength:"8000"`
+		ResponseSchemaMd string   `json:"responseSchemaMd,omitempty" maxLength:"8000"`
+		ErrorCodes       []int    `json:"errorCodes,omitempty" maxItems:"20"`
+		FrCodes          []string `json:"frCodes,omitempty" maxItems:"20"`
+		ErdCodes         []string `json:"erdCodes,omitempty" maxItems:"20"`
+	}
+}
+
+type ProjectEventsHTTPInput struct {
+	ID          string `path:"id" format:"uuid"`
+	LastEventID string `header:"Last-Event-ID"`
+}
+
 type CreateTaskHTTPInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		TaskType             string   `json:"taskType,omitempty" enum:"FEATURE,BUG,REFACTOR,DESIGN,CHORE"`
-		Title                string   `json:"title" minLength:"1" maxLength:"240"`
-		DescriptionMd        string   `json:"descriptionMd,omitempty" maxLength:"12000"`
-		AcceptanceCriteriaMd string   `json:"acceptanceCriteriaMd,omitempty" maxLength:"12000"`
-		Status               string   `json:"status,omitempty" enum:"BACKLOG,READY"`
-		Priority             string   `json:"priority,omitempty" enum:"P0,P1,P2"`
-		AssigneeUserID       string   `json:"assigneeUserId,omitempty" maxLength:"64"`
-		AssigneeLabel        string   `json:"assigneeLabel,omitempty" maxLength:"120"`
-		FrCodes              []string `json:"frCodes,omitempty" maxItems:"20"`
-		AdrCodes             []string `json:"adrCodes,omitempty" maxItems:"20"`
-		MockupCodes          []string `json:"mockupCodes,omitempty" maxItems:"20"`
+		TaskType             string                 `json:"taskType,omitempty" enum:"FEATURE,BUG,REFACTOR,DESIGN,CHORE"`
+		Title                string                 `json:"title" minLength:"1" maxLength:"240"`
+		DescriptionMd        string                 `json:"descriptionMd,omitempty" maxLength:"12000"`
+		AcceptanceCriteriaMd string                 `json:"acceptanceCriteriaMd,omitempty" maxLength:"12000"`
+		Status               string                 `json:"status,omitempty" enum:"BACKLOG,READY"`
+		Priority             string                 `json:"priority,omitempty" enum:"P0,P1,P2"`
+		AssigneeUserID       string                 `json:"assigneeUserId,omitempty" maxLength:"64"`
+		AssigneeLabel        string                 `json:"assigneeLabel,omitempty" maxLength:"120"`
+		EpicCode             string                 `json:"epicCode,omitempty" maxLength:"32"`
+		SprintCode           string                 `json:"sprintCode,omitempty" maxLength:"32"`
+		StoryPoints          int                    `json:"storyPoints,omitempty" minimum:"0" maximum:"100"`
+		DependsOnCodes       []string               `json:"dependsOnCodes,omitempty" maxItems:"20"`
+		ErdCodes             []string               `json:"erdCodes,omitempty" maxItems:"20"`
+		ApiCodes             []string               `json:"apiCodes,omitempty" maxItems:"20"`
+		DodChecklist         []kanban.ChecklistItem `json:"dodChecklist,omitempty" maxItems:"30"`
+		FrCodes              []string               `json:"frCodes,omitempty" maxItems:"20"`
+		AdrCodes             []string               `json:"adrCodes,omitempty" maxItems:"20"`
+		MockupCodes          []string               `json:"mockupCodes,omitempty" maxItems:"20"`
 	}
 }
 
@@ -121,16 +194,23 @@ type TransitionTaskHTTPInput struct {
 	ID     string `path:"id" format:"uuid"`
 	TaskID string `path:"taskId" minLength:"1" maxLength:"64"`
 	Body   struct {
-		Status              string   `json:"status" enum:"BACKLOG,READY,IN_PROGRESS,BLOCKED,IN_REVIEW,DONE,CANCELLED"`
-		ExpectedVersion     int      `json:"expectedVersion,omitempty" minimum:"0"`
-		BlockedReason       string   `json:"blockedReason,omitempty" maxLength:"500"`
-		AssigneeUserID      string   `json:"assigneeUserId,omitempty" maxLength:"64"`
-		AssigneeLabel       string   `json:"assigneeLabel,omitempty" maxLength:"120"`
-		ClearAssignee       bool     `json:"clearAssignee,omitempty"`
-		TouchedFiles        []string `json:"touchedFiles,omitempty" maxItems:"100"`
-		VerificationSummary string   `json:"verificationSummary,omitempty" maxLength:"1000"`
-		GitCommitSha        string   `json:"gitCommitSha,omitempty" maxLength:"64"`
-		CompliedAdrCodes    []string `json:"compliedAdrCodes,omitempty" maxItems:"20"`
+		Status              string                  `json:"status" enum:"BACKLOG,READY,IN_PROGRESS,BLOCKED,IN_REVIEW,DONE,CANCELLED"`
+		ExpectedVersion     int                     `json:"expectedVersion,omitempty" minimum:"0"`
+		BlockedReason       string                  `json:"blockedReason,omitempty" maxLength:"500"`
+		AssigneeUserID      string                  `json:"assigneeUserId,omitempty" maxLength:"64"`
+		AssigneeLabel       string                  `json:"assigneeLabel,omitempty" maxLength:"120"`
+		ClearAssignee       bool                    `json:"clearAssignee,omitempty"`
+		EpicCode            *string                 `json:"epicCode,omitempty" maxLength:"32"`
+		SprintCode          *string                 `json:"sprintCode,omitempty" maxLength:"32"`
+		StoryPoints         *int                    `json:"storyPoints,omitempty" minimum:"0" maximum:"100"`
+		DependsOnCodes      *[]string               `json:"dependsOnCodes,omitempty" maxItems:"20"`
+		ErdCodes            *[]string               `json:"erdCodes,omitempty" maxItems:"20"`
+		ApiCodes            *[]string               `json:"apiCodes,omitempty" maxItems:"20"`
+		DodChecklist        *[]kanban.ChecklistItem `json:"dodChecklist,omitempty" maxItems:"30"`
+		TouchedFiles        []string                `json:"touchedFiles,omitempty" maxItems:"100"`
+		VerificationSummary string                  `json:"verificationSummary,omitempty" maxLength:"1000"`
+		GitCommitSha        string                  `json:"gitCommitSha,omitempty" maxLength:"64"`
+		CompliedAdrCodes    []string                `json:"compliedAdrCodes,omitempty" maxItems:"20"`
 	}
 }
 
@@ -191,6 +271,107 @@ func (s *Server) mountKanban() {
 		return ok(res), err
 	})
 
+	huma.Register(s.Docs, s.operation("project.events"), func(ctx context.Context, input *ProjectEventsHTTPInput) (*huma.StreamResponse, error) {
+		actor, _ := ctx.Value(actorKey{}).(*Actor)
+		if _, err := s.Kanban.GetWorkbench(ctx, actor.ID, input.ID); err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		var lastSeq int64
+		if input.LastEventID != "" {
+			if parsed, err := strconv.ParseInt(input.LastEventID, 10, 64); err == nil && parsed > 0 {
+				lastSeq = parsed
+			}
+		}
+		return &huma.StreamResponse{
+			Body: func(hctx huma.Context) {
+				hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
+				hctx.SetHeader("Cache-Control", "no-cache")
+				hctx.SetHeader("X-Accel-Buffering", "no")
+				w := hctx.BodyWriter()
+				flusher, canFlush := w.(http.Flusher)
+				rc, okW := ctx.Value(writerKey{}).(http.ResponseWriter)
+				var respCtrl *http.ResponseController
+				if okW {
+					respCtrl = http.NewResponseController(rc)
+				}
+				flush := func() {
+					if respCtrl != nil {
+						_ = respCtrl.Flush()
+					} else if canFlush {
+						flusher.Flush()
+					}
+				}
+				ch, replay, snapshotRequired, unsubscribe := s.Kanban.Hub.Subscribe(input.ID, lastSeq)
+				defer unsubscribe()
+				_, _ = fmt.Fprint(w, ": connected\n\n")
+				if snapshotRequired {
+					_, _ = fmt.Fprint(w, "event: snapshot_required\ndata: {\"reason\":\"cursor_expired\"}\n\n")
+				}
+				for _, ev := range replay {
+					payload, _ := json.Marshal(ev)
+					_, _ = fmt.Fprintf(w, "id: %d\nevent: project_update\ndata: %s\n\n", ev.Seq, payload)
+				}
+				flush()
+				ticker := time.NewTicker(25 * time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case ev, open := <-ch:
+						if !open {
+							return
+						}
+						payload, _ := json.Marshal(ev)
+						_, _ = fmt.Fprintf(w, "id: %d\nevent: project_update\ndata: %s\n\n", ev.Seq, payload)
+						flush()
+					case <-ticker.C:
+						_, _ = fmt.Fprint(w, ": heartbeat\n\n")
+						flush()
+					}
+				}
+			},
+		}, nil
+	})
+
+	register[UpsertEpicHTTPInput, kanban.Epic](s, "scrum.upsertEpic", func(ctx context.Context, input *UpsertEpicHTTPInput, actor *Actor) (Success[kanban.Epic], error) {
+		b := input.Body
+		ep, err := s.Kanban.UpsertEpic(ctx, actor.ID, input.ID, kanban.UpsertEpicInput{
+			Code: b.Code, Title: b.Title, DescriptionMd: b.DescriptionMd, Status: b.Status, Priority: b.Priority,
+		})
+		return ok(ep), err
+	})
+
+	register[UpsertSprintHTTPInput, kanban.Sprint](s, "scrum.upsertSprint", func(ctx context.Context, input *UpsertSprintHTTPInput, actor *Actor) (Success[kanban.Sprint], error) {
+		b := input.Body
+		sp, err := s.Kanban.UpsertSprint(ctx, actor.ID, input.ID, kanban.UpsertSprintInput{
+			Code: b.Code, Name: b.Name, GoalMd: b.GoalMd, Status: b.Status,
+			StartDate: b.StartDate, EndDate: b.EndDate, CapacityPoints: b.CapacityPoints,
+			RetroSummaryMd: b.RetroSummaryMd, RetroActions: b.RetroActions,
+		})
+		return ok(sp), err
+	})
+
+	register[UpsertERDHTTPInput, kanban.ERDEntity](s, "spec.upsertErd", func(ctx context.Context, input *UpsertERDHTTPInput, actor *Actor) (Success[kanban.ERDEntity], error) {
+		b := input.Body
+		ent, err := s.Kanban.UpsertERDEntity(ctx, actor.ID, input.ID, kanban.UpsertERDEntityInput{
+			Code: b.Code, TableName: b.TableName, DescriptionMd: b.DescriptionMd,
+			RLSEnabled: b.RLSEnabled, Columns: b.Columns, Indexes: b.Indexes,
+			Relations: b.Relations, PosX: b.PosX, PosY: b.PosY,
+		})
+		return ok(ent), err
+	})
+
+	register[UpsertAPIContractHTTPInput, kanban.APIContract](s, "spec.upsertApiContract", func(ctx context.Context, input *UpsertAPIContractHTTPInput, actor *Actor) (Success[kanban.APIContract], error) {
+		b := input.Body
+		contract, err := s.Kanban.UpsertAPIContract(ctx, actor.ID, input.ID, kanban.UpsertAPIContractInput{
+			Code: b.Code, Method: b.Method, Path: b.Path, Summary: b.Summary,
+			AuthPolicy: b.AuthPolicy, RequestSchemaMd: b.RequestSchemaMd, ResponseSchemaMd: b.ResponseSchemaMd,
+			ErrorCodes: b.ErrorCodes, FrCodes: b.FrCodes, ErdCodes: b.ErdCodes,
+		})
+		return ok(contract), err
+	})
+
 	register[UpsertDocHTTPInput, kanban.SpecDocument](s, "spec.upsertDoc", func(ctx context.Context, input *UpsertDocHTTPInput, actor *Actor) (Success[kanban.SpecDocument], error) {
 		b := input.Body
 		doc, err := s.Kanban.UpsertDocument(ctx, actor.ID, input.ID, kanban.UpsertDocInput{
@@ -242,6 +423,8 @@ func (s *Server) mountKanban() {
 		task, err := s.Kanban.CreateTask(ctx, actor.ID, input.ID, kanban.CreateTaskInput{
 			TaskType: b.TaskType, Title: b.Title, DescriptionMd: b.DescriptionMd, AcceptanceCriteriaMd: b.AcceptanceCriteriaMd,
 			Status: b.Status, Priority: b.Priority, AssigneeUserID: b.AssigneeUserID, AssigneeLabel: b.AssigneeLabel,
+			EpicCode: b.EpicCode, SprintCode: b.SprintCode, StoryPoints: b.StoryPoints,
+			DependsOnCodes: b.DependsOnCodes, ErdCodes: b.ErdCodes, ApiCodes: b.ApiCodes, DodChecklist: b.DodChecklist,
 			FrCodes: b.FrCodes, AdrCodes: b.AdrCodes, MockupCodes: b.MockupCodes,
 		})
 		return ok(task), err
@@ -249,12 +432,41 @@ func (s *Server) mountKanban() {
 
 	register[TransitionTaskHTTPInput, kanban.Task](s, "task.transition", func(ctx context.Context, input *TransitionTaskHTTPInput, actor *Actor) (Success[kanban.Task], error) {
 		b := input.Body
-		task, err := s.Kanban.TransitionTask(ctx, actor.ID, input.ID, input.TaskID, kanban.TransitionTaskInput{
+		ti := kanban.TransitionTaskInput{
 			Status: b.Status, ExpectedVersion: b.ExpectedVersion, BlockedReason: b.BlockedReason,
 			AssigneeUserID: b.AssigneeUserID, AssigneeLabel: b.AssigneeLabel, ClearAssignee: b.ClearAssignee,
 			TouchedFiles: b.TouchedFiles, VerificationSummary: b.VerificationSummary, GitCommitSha: b.GitCommitSha,
 			CompliedAdrCodes: b.CompliedAdrCodes, ActorLabel: actor.Email,
-		})
+		}
+		if b.EpicCode != nil {
+			ti.EpicCode = *b.EpicCode
+			ti.UpdateEpicCode = true
+		}
+		if b.SprintCode != nil {
+			ti.SprintCode = *b.SprintCode
+			ti.UpdateSprintCode = true
+		}
+		if b.StoryPoints != nil {
+			ti.StoryPoints = *b.StoryPoints
+			ti.UpdateStoryPoints = true
+		}
+		if b.DependsOnCodes != nil {
+			ti.DependsOnCodes = *b.DependsOnCodes
+			ti.UpdateDependsOn = true
+		}
+		if b.ErdCodes != nil {
+			ti.ErdCodes = *b.ErdCodes
+			ti.UpdateErdCodes = true
+		}
+		if b.ApiCodes != nil {
+			ti.ApiCodes = *b.ApiCodes
+			ti.UpdateApiCodes = true
+		}
+		if b.DodChecklist != nil {
+			ti.DodChecklist = *b.DodChecklist
+			ti.UpdateDodChecklist = true
+		}
+		task, err := s.Kanban.TransitionTask(ctx, actor.ID, input.ID, input.TaskID, ti)
 		return ok(task), err
 	})
 

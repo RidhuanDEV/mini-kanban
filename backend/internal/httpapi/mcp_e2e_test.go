@@ -150,7 +150,7 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 		t.Fatalf("null-id notification: status=%d body=%q", status, string(body))
 	}
 
-	// 5. tools/list returns 11 tools including create_task, upsert_mockup, sync_git_commits, export_progress_markdown, zero projectId/tenantId.
+	// 5. tools/list returns 15 tools including Agile Scrum, Living ERD, API contracts, RTM/metrics, zero projectId/tenantId.
 	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 	listEnv := decodeRPC(t, status, body)
 	var toolsRes struct {
@@ -164,8 +164,8 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	if err = json.Unmarshal(listEnv.Result, &toolsRes); err != nil {
 		t.Fatal(err)
 	}
-	if len(toolsRes.Tools) != 11 {
-		t.Fatalf("expected 11 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 15 {
+		t.Fatalf("expected 15 tools, got %d", len(toolsRes.Tools))
 	}
 	toolNames := make([]string, 0, len(toolsRes.Tools))
 	for _, tool := range toolsRes.Tools {
@@ -177,7 +177,11 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 			t.Fatalf("tool %s exposes forbidden tenantId arg", tool.Name)
 		}
 	}
-	for _, want := range []string{"create_task", "upsert_mockup", "claim_and_get_task_capsule", "update_task_progress", "supersede_adr_and_analyze_impact", "sync_git_commits", "export_progress_markdown"} {
+	for _, want := range []string{
+		"create_task", "upsert_mockup", "claim_and_get_task_capsule", "update_task_progress",
+		"supersede_adr_and_analyze_impact", "sync_git_commits", "export_progress_markdown",
+		"upsert_erd_entity", "upsert_api_contract", "manage_scrum_planning", "get_traceability_and_metrics",
+	} {
 		if !slices.Contains(toolNames, want) {
 			t.Fatalf("missing tool %q in %v", want, toolNames)
 		}
@@ -340,5 +344,42 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	mdEnv := decodeRPC(t, status, body)
 	if mdEnv.Error != nil || !strings.Contains(string(mdEnv.Result), "ADR-002") || strings.Contains(string(mdEnv.Result), fullKey.PlaintextKey) {
 		t.Fatalf("export_progress_markdown failed or leaked secret: err=%+v", mdEnv.Error)
+	}
+
+	// 11. Agile Scrum, Living ERD, API Contract & RTM/Metrics MCP tools.
+	status, body, _ = postMCP(t, client, mcpURL, roKey.PlaintextKey, `{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"upsert_erd_entity","arguments":{"code":"ERD-USERS","tableName":"users","rlsEnabled":true,"columns":[{"name":"id","dataType":"uuid","primaryKey":true}],"idempotencyKey":"erd-ro"}}}`)
+	erdRoEnv := decodeRPC(t, status, body)
+	if erdRoEnv.Error == nil || !strings.Contains(erdRoEnv.Error.Message, "FORBIDDEN_SCOPE") {
+		t.Fatalf("expected FORBIDDEN_SCOPE for RO upsert_erd_entity, got %+v", erdRoEnv.Error)
+	}
+
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"upsert_erd_entity","arguments":{"code":"ERD-USERS","tableName":"app_users","rlsEnabled":true,"columns":[{"name":"id","dataType":"uuid","primaryKey":true},{"name":"email","dataType":"text","unique":true}],"idempotencyKey":"erd-1"}}}`)
+	erdEnv := decodeRPC(t, status, body)
+	if erdEnv.Error != nil || !strings.Contains(string(erdEnv.Result), "app_users") {
+		t.Fatalf("upsert_erd_entity failed: err=%+v result=%s", erdEnv.Error, string(erdEnv.Result))
+	}
+
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"upsert_api_contract","arguments":{"code":"API-AUTH-LOGIN","method":"POST","path":"/api/auth/login","summary":"Issue session cookie","authPolicy":"public","erdCodes":["ERD-USERS"],"idempotencyKey":"api-1"}}}`)
+	apiEnv := decodeRPC(t, status, body)
+	if apiEnv.Error != nil || !strings.Contains(string(apiEnv.Result), "API-AUTH-LOGIN") {
+		t.Fatalf("upsert_api_contract failed: err=%+v result=%s", apiEnv.Error, string(apiEnv.Result))
+	}
+
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"manage_scrum_planning","arguments":{"kind":"EPIC","title":"Core Auth","priority":"P0","idempotencyKey":"ep-1"}}}`)
+	epEnv := decodeRPC(t, status, body)
+	if epEnv.Error != nil || !strings.Contains(string(epEnv.Result), "EPIC-1") {
+		t.Fatalf("manage_scrum_planning EPIC failed: err=%+v result=%s", epEnv.Error, string(epEnv.Result))
+	}
+
+	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"manage_scrum_planning","arguments":{"kind":"SPRINT","title":"Sprint 1","status":"ACTIVE","capacityPoints":13,"idempotencyKey":"sp-1"}}}`)
+	spEnv := decodeRPC(t, status, body)
+	if spEnv.Error != nil || !strings.Contains(string(spEnv.Result), "SPRINT-1") {
+		t.Fatalf("manage_scrum_planning SPRINT failed: err=%+v result=%s", spEnv.Error, string(spEnv.Result))
+	}
+
+	status, body, _ = postMCP(t, client, mcpURL, roKey.PlaintextKey, `{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"get_traceability_and_metrics","arguments":{}}}`)
+	rtmEnv := decodeRPC(t, status, body)
+	if rtmEnv.Error != nil || !strings.Contains(string(rtmEnv.Result), `"metrics"`) || !strings.Contains(string(rtmEnv.Result), `"SPRINT-1"`) {
+		t.Fatalf("get_traceability_and_metrics failed: err=%+v result=%s", rtmEnv.Error, string(rtmEnv.Result))
 	}
 }

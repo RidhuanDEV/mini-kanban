@@ -9,11 +9,14 @@ import { settled, useAppForm, validation } from "@/components/ui/form";
 import { endpoints } from "@/core/api/endpoints";
 import { queryFor } from "@/core/api/queries";
 import { AdrSpecPanel } from "./adr-spec-panel";
+import { ErdApiPanel } from "./erd-api-panel";
 import { KanbanBoardPanel } from "./kanban-board-panel";
 import { McpMockupPanel } from "./mcp-mockup-panel";
+import { ScrumMetricsPanel } from "./scrum-metrics-panel";
 import { TeamProgressPanel } from "./team-progress-panel";
+import { useProjectEvents } from "./use-project-events";
 
-type ActiveTab = "kanban" | "specs" | "mcp" | "team";
+type ActiveTab = "kanban" | "specs" | "erd" | "scrum" | "mcp" | "team";
 
 function CreateProjectDialog({
   onCreated,
@@ -97,16 +100,37 @@ function CreateProjectDialog({
 function WorkbenchView({ projectId }: { projectId: string }) {
   const { api } = useServices();
   const [tab, setTab] = useState<ActiveTab>("kanban");
+  const liveStatus = useProjectEvents(projectId);
   const query = useQuery(
     queryFor(api, endpoints.projects.overview, {
       params: { id: projectId },
     }),
   );
 
+  const liveLabel =
+    liveStatus === "live"
+      ? "Live SSE"
+      : liveStatus === "reconnecting"
+        ? "Menyambung ulang..."
+        : liveStatus === "connecting"
+          ? "Menghubungkan..."
+          : "Mode Sinkronisasi Manual";
+
   return (
     <QueryView query={query} loading="Memuat workbench proyek & graf ADR...">
       {({ data }) => (
         <div className="stack">
+          <div className="page-header">
+            <span
+              className={
+                liveStatus === "live" ? "sse-badge sse-badge-live" : "sse-badge"
+              }
+              aria-live="polite"
+            >
+              {liveLabel}
+            </span>
+          </div>
+
           {data.project.driftCount > 0 && (
             <div className="banner-warn" role="status">
               <p>
@@ -141,12 +165,28 @@ function WorkbenchView({ projectId }: { projectId: string }) {
               {`2. Living PRD/SRS & ADR (${data.adrs.length})`}
             </Button>
             <Button
+              variant={tab === "erd" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("erd");
+              }}
+            >
+              {`3. ERD & API Contracts (${data.erdEntities.length})`}
+            </Button>
+            <Button
+              variant={tab === "scrum" ? "primary" : "quiet"}
+              onClick={() => {
+                setTab("scrum");
+              }}
+            >
+              {`4. Scrum, RTM & Metrics (${data.sprints.length})`}
+            </Button>
+            <Button
               variant={tab === "mcp" ? "primary" : "quiet"}
               onClick={() => {
                 setTab("mcp");
               }}
             >
-              {`3. MCP API Keys & Mockup FigCraft (${data.apiKeys.length})`}
+              {`5. MCP Keys & Mockup FigCraft (${data.apiKeys.length})`}
             </Button>
             <Button
               variant={tab === "team" ? "primary" : "quiet"}
@@ -154,12 +194,14 @@ function WorkbenchView({ projectId }: { projectId: string }) {
                 setTab("team");
               }}
             >
-              {`4. Tim & PROGRESS.md (${data.members.length})`}
+              {`6. Tim & PROGRESS.md (${data.members.length})`}
             </Button>
           </div>
 
           {tab === "kanban" && <KanbanBoardPanel workbench={data} />}
           {tab === "specs" && <AdrSpecPanel workbench={data} />}
+          {tab === "erd" && <ErdApiPanel workbench={data} />}
+          {tab === "scrum" && <ScrumMetricsPanel workbench={data} />}
           {tab === "mcp" && <McpMockupPanel workbench={data} />}
           {tab === "team" && <TeamProgressPanel workbench={data} />}
         </div>

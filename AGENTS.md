@@ -11,7 +11,7 @@ Read [backend/AGENTS.md](backend/AGENTS.md) before changing the backend and [fro
 
 ## Mini Kanban MCP, `docs/PROGRESS.md`, and External Backups
 
-- **MCP Endpoint:** `POST /api/mcp` (Streamable HTTP JSON-RPC 2.0, authenticated via project-scoped `Authorization: Bearer mk_live_<prefix>_<secret>`). Exposes 11 narrow tools; never add `projectId` or `tenantId` arguments to LLM-facing tool schemas.
+- **MCP Endpoint:** `POST /api/mcp` (Streamable HTTP JSON-RPC 2.0, authenticated via project-scoped `Authorization: Bearer mk_live_<prefix>_<secret>`). Exposes 15 narrow tools; never add `projectId` or `tenantId` arguments to LLM-facing tool schemas.
 - **Role Boundaries:** `OWNER` and `ADMIN` manage members, API keys, and ADR acceptance; `MEMBER` edits specs/mockups/tasks; `VIEWER` is read-only.
 - **Snapshot:** Generate `docs/PROGRESS.md` via `GET /api/projects/{id}/progress-md` or MCP tool `export_progress_markdown`. Snapshots must never include API keys, passwords, tokens, or `.env` values.
 - **Backups Outside Git:** Copy `.kanban-local.example.json` to `.kanban-local.json` (gitignored) and point `backupDir` outside the repository (default `%LOCALAPPDATA%\MiniKanban\backups\db`). Run `.\backend\scripts\backup_kanban.ps1` for additive-only `pg_dump` backups. Never store database dumps or `.env` inside Git.

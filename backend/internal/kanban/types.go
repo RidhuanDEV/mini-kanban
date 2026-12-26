@@ -120,29 +120,38 @@ type MockupArtifact struct {
 }
 
 type Task struct {
-	ID                   string     `json:"id"`
-	ProjectID            string     `json:"projectId"`
-	Code                 string     `json:"code"`
-	TaskType             string     `json:"taskType"`
-	Title                string     `json:"title"`
-	DescriptionMd        string     `json:"descriptionMd"`
-	AcceptanceCriteriaMd string     `json:"acceptanceCriteriaMd"`
-	Status               string     `json:"status"`
-	Priority             string     `json:"priority"`
-	DriftStatus          string     `json:"driftStatus"`
-	BlockedReason        string     `json:"blockedReason"`
-	Version              int        `json:"version"`
-	ClaimedByAgent       string     `json:"claimedByAgent"`
-	LeaseExpiresAt       *time.Time `json:"leaseExpiresAt,omitempty"`
-	AssigneeUserID       string     `json:"assigneeUserId"`
-	AssigneeLabel        string     `json:"assigneeLabel"`
-	FrCodes              []string   `json:"frCodes"`
-	AdrCodes             []string   `json:"adrCodes"`
-	MockupCodes          []string   `json:"mockupCodes"`
-	TouchedFiles         []string   `json:"touchedFiles"`
-	VerificationSummary  string     `json:"verificationSummary"`
-	GitCommitSha         string     `json:"gitCommitSha"`
-	UpdatedAt            time.Time  `json:"updatedAt"`
+	ID                   string          `json:"id"`
+	ProjectID            string          `json:"projectId"`
+	Code                 string          `json:"code"`
+	TaskType             string          `json:"taskType"`
+	Title                string          `json:"title"`
+	DescriptionMd        string          `json:"descriptionMd"`
+	AcceptanceCriteriaMd string          `json:"acceptanceCriteriaMd"`
+	Status               string          `json:"status"`
+	Priority             string          `json:"priority"`
+	DriftStatus          string          `json:"driftStatus"`
+	BlockedReason        string          `json:"blockedReason"`
+	Version              int             `json:"version"`
+	ClaimedByAgent       string          `json:"claimedByAgent"`
+	LeaseExpiresAt       *time.Time      `json:"leaseExpiresAt,omitempty"`
+	AssigneeUserID       string          `json:"assigneeUserId"`
+	AssigneeLabel        string          `json:"assigneeLabel"`
+	EpicCode             string          `json:"epicCode"`
+	SprintCode           string          `json:"sprintCode"`
+	StoryPoints          int             `json:"storyPoints"`
+	DependsOnCodes       []string        `json:"dependsOnCodes"`
+	ErdCodes             []string        `json:"erdCodes"`
+	ApiCodes             []string        `json:"apiCodes"`
+	DodChecklist         []ChecklistItem `json:"dodChecklist"`
+	StartedAt            *time.Time      `json:"startedAt,omitempty"`
+	CompletedAt          *time.Time      `json:"completedAt,omitempty"`
+	FrCodes              []string        `json:"frCodes"`
+	AdrCodes             []string        `json:"adrCodes"`
+	MockupCodes          []string        `json:"mockupCodes"`
+	TouchedFiles         []string        `json:"touchedFiles"`
+	VerificationSummary  string          `json:"verificationSummary"`
+	GitCommitSha         string          `json:"gitCommitSha"`
+	UpdatedAt            time.Time       `json:"updatedAt"`
 }
 
 type APIKeyView struct {
@@ -182,7 +191,13 @@ type ProjectWorkbench struct {
 	Requirements []RequirementNode `json:"requirements"`
 	ADRs         []ADR             `json:"adrs"`
 	Mockups      []MockupArtifact  `json:"mockups"`
+	Epics        []Epic            `json:"epics"`
+	Sprints      []Sprint          `json:"sprints"`
+	ERDEntities  []ERDEntity       `json:"erdEntities"`
+	APIContracts []APIContract     `json:"apiContracts"`
 	Tasks        []Task            `json:"tasks"`
+	Metrics      SprintMetrics     `json:"metrics"`
+	RTM          []RTMRow          `json:"rtm"`
 	APIKeys      []APIKeyView      `json:"apiKeys"`
 	AuditLogs    []AgentAuditEntry `json:"auditLogs"`
 }
@@ -219,6 +234,9 @@ type TaskCapsule struct {
 	ExcludedSupersededADRs []string          `json:"excludedSupersededAdrs"`
 	Requirements           []RequirementNode `json:"requirements"`
 	Mockups                []MockupArtifact  `json:"mockups"`
+	ERDEntities            []ERDEntity       `json:"erdEntities"`
+	APIContracts           []APIContract     `json:"apiContracts"`
+	BlockedByDependencies  []string          `json:"blockedByDependencies"`
 	PayloadBytes           int               `json:"payloadBytes"`
 }
 
@@ -277,6 +295,13 @@ type CreateTaskInput struct {
 	Priority             string
 	AssigneeUserID       string
 	AssigneeLabel        string
+	EpicCode             string
+	SprintCode           string
+	StoryPoints          int
+	DependsOnCodes       []string
+	ErdCodes             []string
+	ApiCodes             []string
+	DodChecklist         []ChecklistItem
 	FrCodes              []string
 	AdrCodes             []string
 	MockupCodes          []string
@@ -289,6 +314,20 @@ type TransitionTaskInput struct {
 	AssigneeUserID      string
 	AssigneeLabel       string
 	ClearAssignee       bool
+	EpicCode            string
+	UpdateEpicCode      bool
+	SprintCode          string
+	UpdateSprintCode    bool
+	StoryPoints         int
+	UpdateStoryPoints   bool
+	DependsOnCodes      []string
+	UpdateDependsOn     bool
+	ErdCodes            []string
+	UpdateErdCodes      bool
+	ApiCodes            []string
+	UpdateApiCodes      bool
+	DodChecklist        []ChecklistItem
+	UpdateDodChecklist  bool
 	TouchedFiles        []string
 	VerificationSummary string
 	GitCommitSha        string
@@ -374,4 +413,8 @@ type Repository interface {
 	AddProjectMember(ctx context.Context, projectID string, email string, memberRole string) (ProjectMember, error)
 	RemoveProjectMember(ctx context.Context, projectID string, userID string) error
 	SyncGitCommits(ctx context.Context, projectID string, commits []GitCommitInput, actorLabel string, apiKeyPrefix string) (GitSyncResult, error)
+	UpsertEpic(ctx context.Context, projectID string, in UpsertEpicInput) (Epic, error)
+	UpsertSprint(ctx context.Context, projectID string, in UpsertSprintInput) (Sprint, error)
+	UpsertERDEntity(ctx context.Context, projectID string, in UpsertERDEntityInput) (ERDEntity, error)
+	UpsertAPIContract(ctx context.Context, projectID string, in UpsertAPIContractInput) (APIContract, error)
 }

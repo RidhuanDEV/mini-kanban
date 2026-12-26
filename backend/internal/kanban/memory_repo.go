@@ -25,12 +25,18 @@ type projectState struct {
 	project       Project
 	nextTaskSeq   int
 	nextAdrSeq    int
+	nextEpicSeq   int
+	nextSprintSeq int
 	members       map[string]ProjectMember
 	syncedCommits map[string]struct{}
 	docs          map[string]SpecDocument
 	reqs          map[string]RequirementNode
 	adrs          map[string]ADR
 	mockups       map[string]MockupArtifact
+	epics         map[string]Epic
+	sprints       map[string]Sprint
+	erdEntities   map[string]ERDEntity
+	apiContracts  map[string]APIContract
 	tasks         map[string]Task
 	impactByIdem  map[string]ADRAcceptOutcome
 	audits        []AgentAuditEntry
@@ -105,9 +111,11 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		}
 	}
 	st := &projectState{
-		project:     p,
-		nextTaskSeq: 1,
-		nextAdrSeq:  1,
+		project:       p,
+		nextTaskSeq:   1,
+		nextAdrSeq:    1,
+		nextEpicSeq:   1,
+		nextSprintSeq: 1,
 		members: map[string]ProjectMember{
 			ownerUserID: {
 				ProjectID:  id,
@@ -144,6 +152,10 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		reqs:         map[string]RequirementNode{},
 		adrs:         map[string]ADR{},
 		mockups:      map[string]MockupArtifact{},
+		epics:        map[string]Epic{},
+		sprints:      map[string]Sprint{},
+		erdEntities:  map[string]ERDEntity{},
+		apiContracts: map[string]APIContract{},
 		tasks:        map[string]Task{},
 		impactByIdem: map[string]ADRAcceptOutcome{},
 		audits:       []AgentAuditEntry{},
@@ -491,6 +503,13 @@ func (m *MemoryRepository) CreateTask(_ context.Context, projectID string, in Cr
 		Version:              1,
 		AssigneeUserID:       in.AssigneeUserID,
 		AssigneeLabel:        in.AssigneeLabel,
+		EpicCode:             in.EpicCode,
+		SprintCode:           in.SprintCode,
+		StoryPoints:          in.StoryPoints,
+		DependsOnCodes:       dedupStrings(in.DependsOnCodes),
+		ErdCodes:             dedupStrings(in.ErdCodes),
+		ApiCodes:             dedupStrings(in.ApiCodes),
+		DodChecklist:         cloneChecklist(in.DodChecklist),
 		FrCodes:              dedupStrings(in.FrCodes),
 		AdrCodes:             dedupStrings(in.AdrCodes),
 		MockupCodes:          dedupStrings(in.MockupCodes),
@@ -527,6 +546,9 @@ func (m *MemoryRepository) ClaimTaskLease(_ context.Context, projectID string, t
 	task.Status = "IN_PROGRESS"
 	task.ClaimedByAgent = agentLabel
 	task.LeaseExpiresAt = &exp
+	if task.StartedAt == nil {
+		task.StartedAt = &now
+	}
 	task.Version++
 	task.UpdatedAt = now
 	st.tasks[task.ID] = task
@@ -587,6 +609,36 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 		if in.AssigneeLabel != "" {
 			task.AssigneeLabel = in.AssigneeLabel
 		}
+	}
+	if in.UpdateEpicCode {
+		task.EpicCode = in.EpicCode
+	}
+	if in.UpdateSprintCode {
+		task.SprintCode = in.SprintCode
+	}
+	if in.UpdateStoryPoints {
+		task.StoryPoints = in.StoryPoints
+	}
+	if in.UpdateDependsOn {
+		task.DependsOnCodes = dedupStrings(in.DependsOnCodes)
+	}
+	if in.UpdateErdCodes {
+		task.ErdCodes = dedupStrings(in.ErdCodes)
+	}
+	if in.UpdateApiCodes {
+		task.ApiCodes = dedupStrings(in.ApiCodes)
+	}
+	if in.UpdateDodChecklist {
+		task.DodChecklist = cloneChecklist(in.DodChecklist)
+	}
+	if in.Status == "IN_PROGRESS" && task.StartedAt == nil {
+		task.StartedAt = &now
+	}
+	if in.Status == "DONE" {
+		if task.StartedAt == nil {
+			task.StartedAt = &now
+		}
+		task.CompletedAt = &now
 	}
 	if in.Status == "DONE" || in.Status == "IN_REVIEW" || in.Status == "READY" {
 		task.LeaseExpiresAt = nil
@@ -937,17 +989,248 @@ func (m *MemoryRepository) snapshotLocked(st *projectState) ProjectWorkbench {
 		return members[i].Email < members[j].Email
 	})
 
-	return ProjectWorkbench{
+	epics := make([]Epic, 0, len(st.epics))
+	for _, ep := range st.epics {
+		epics = append(epics, ep)
+	}
+	sort.Slice(epics, func(i, j int) bool { return epics[i].Code < epics[j].Code })
+
+	sprints := make([]Sprint, 0, len(st.sprints))
+	for _, sp := range st.sprints {
+		sprints = append(sprints, sp)
+	}
+	sort.Slice(sprints, func(i, j int) bool { return sprints[i].Code < sprints[j].Code })
+
+	erds := make([]ERDEntity, 0, len(st.erdEntities))
+	for _, er := range st.erdEntities {
+		erds = append(erds, er)
+	}
+	sort.Slice(erds, func(i, j int) bool { return erds[i].Code < erds[j].Code })
+
+	apis := make([]APIContract, 0, len(st.apiContracts))
+	for _, ap := range st.apiContracts {
+		apis = append(apis, ap)
+	}
+	sort.Slice(apis, func(i, j int) bool { return apis[i].Code < apis[j].Code })
+
+	wb := ProjectWorkbench{
 		Project:      m.enrichCountsLocked(st),
 		Members:      members,
 		Documents:    docs,
 		Requirements: reqs,
 		ADRs:         adrs,
 		Mockups:      mockups,
+		Epics:        epics,
+		Sprints:      sprints,
+		ERDEntities:  erds,
+		APIContracts: apis,
 		Tasks:        m.sortedTasksLocked(st),
 		APIKeys:      keys,
 		AuditLogs:    append([]AgentAuditEntry{}, st.audits...),
 	}
+	wb.Metrics = computeSprintMetrics(wb)
+	wb.RTM = computeRTM(wb)
+	return wb
+}
+
+func cloneChecklist(items []ChecklistItem) []ChecklistItem {
+	if len(items) == 0 {
+		return []ChecklistItem{}
+	}
+	out := make([]ChecklistItem, len(items))
+	copy(out, items)
+	return out
+}
+
+func (m *MemoryRepository) UpsertEpic(_ context.Context, projectID string, in UpsertEpicInput) (Epic, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return Epic{}, fault.New(fault.Missing, "Project not found")
+	}
+	now := time.Now().UTC()
+	code := strings.ToUpper(strings.TrimSpace(in.Code))
+	if code != "" {
+		if existing, found := st.epics[code]; found {
+			existing.Title = in.Title
+			existing.DescriptionMd = in.DescriptionMd
+			existing.Status = in.Status
+			existing.Priority = in.Priority
+			existing.UpdatedAt = now
+			st.epics[code] = existing
+			return existing, nil
+		}
+	} else {
+		code = fmt.Sprintf("EPIC-%d", st.nextEpicSeq)
+		st.nextEpicSeq++
+	}
+	ep := Epic{
+		ID:            uuid.NewString(),
+		ProjectID:     projectID,
+		Code:          code,
+		Title:         in.Title,
+		DescriptionMd: in.DescriptionMd,
+		Status:        in.Status,
+		Priority:      in.Priority,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	st.epics[code] = ep
+	m.appendAuditLocked(st, "", "scrum", "epic.upsert", code, in.Status, in.Title)
+	return ep, nil
+}
+
+func (m *MemoryRepository) UpsertSprint(_ context.Context, projectID string, in UpsertSprintInput) (Sprint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return Sprint{}, fault.New(fault.Missing, "Project not found")
+	}
+	now := time.Now().UTC()
+	code := strings.ToUpper(strings.TrimSpace(in.Code))
+	if in.Status == "ACTIVE" {
+		for _, other := range st.sprints {
+			if other.Status == "ACTIVE" && other.Code != code {
+				return Sprint{}, fault.New(fault.Duplicate, fmt.Sprintf("Another sprint (%s) is already ACTIVE", other.Code))
+			}
+		}
+	}
+	if code != "" {
+		if existing, found := st.sprints[code]; found {
+			existing.Name = in.Name
+			existing.GoalMd = in.GoalMd
+			existing.Status = in.Status
+			existing.StartDate = in.StartDate
+			existing.EndDate = in.EndDate
+			existing.CapacityPoints = in.CapacityPoints
+			existing.RetroSummaryMd = in.RetroSummaryMd
+			existing.RetroActions = dedupStrings(in.RetroActions)
+			existing.UpdatedAt = now
+			st.sprints[code] = existing
+			return existing, nil
+		}
+	} else {
+		code = fmt.Sprintf("SPRINT-%d", st.nextSprintSeq)
+		st.nextSprintSeq++
+	}
+	sp := Sprint{
+		ID:             uuid.NewString(),
+		ProjectID:      projectID,
+		Code:           code,
+		Name:           in.Name,
+		GoalMd:         in.GoalMd,
+		Status:         in.Status,
+		StartDate:      in.StartDate,
+		EndDate:        in.EndDate,
+		CapacityPoints: in.CapacityPoints,
+		RetroSummaryMd: in.RetroSummaryMd,
+		RetroActions:   dedupStrings(in.RetroActions),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	st.sprints[code] = sp
+	m.appendAuditLocked(st, "", "scrum", "sprint.upsert", code, in.Status, in.Name)
+	return sp, nil
+}
+
+func (m *MemoryRepository) UpsertERDEntity(_ context.Context, projectID string, in UpsertERDEntityInput) (ERDEntity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return ERDEntity{}, fault.New(fault.Missing, "Project not found")
+	}
+	now := time.Now().UTC()
+	code := strings.ToUpper(strings.TrimSpace(in.Code))
+	if existing, found := st.erdEntities[code]; found {
+		if erdBreakingChange(existing, in.Columns) {
+			for id, task := range st.tasks {
+				if slices.Contains(task.ErdCodes, code) && task.Status == "DONE" && task.DriftStatus == "CLEAN" {
+					task.DriftStatus = "SPEC_UPDATED"
+					task.Version++
+					task.UpdatedAt = now
+					st.tasks[id] = task
+				}
+			}
+		}
+		existing.TableName = in.TableName
+		existing.DescriptionMd = in.DescriptionMd
+		existing.RLSEnabled = in.RLSEnabled
+		existing.Columns = append([]ERDColumn{}, in.Columns...)
+		existing.Indexes = append([]ERDIndex{}, in.Indexes...)
+		existing.Relations = append([]ERDRelation{}, in.Relations...)
+		existing.PosX = in.PosX
+		existing.PosY = in.PosY
+		existing.Version++
+		existing.UpdatedAt = now
+		st.erdEntities[code] = existing
+		return existing, nil
+	}
+	entity := ERDEntity{
+		ID:            uuid.NewString(),
+		ProjectID:     projectID,
+		Code:          code,
+		TableName:     in.TableName,
+		DescriptionMd: in.DescriptionMd,
+		RLSEnabled:    in.RLSEnabled,
+		Columns:       append([]ERDColumn{}, in.Columns...),
+		Indexes:       append([]ERDIndex{}, in.Indexes...),
+		Relations:     append([]ERDRelation{}, in.Relations...),
+		PosX:          in.PosX,
+		PosY:          in.PosY,
+		Version:       1,
+		UpdatedAt:     now,
+	}
+	st.erdEntities[code] = entity
+	m.appendAuditLocked(st, "", "architect", "erd.upsert", code, "UPSERTED", in.TableName)
+	return entity, nil
+}
+
+func (m *MemoryRepository) UpsertAPIContract(_ context.Context, projectID string, in UpsertAPIContractInput) (APIContract, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return APIContract{}, fault.New(fault.Missing, "Project not found")
+	}
+	now := time.Now().UTC()
+	code := strings.ToUpper(strings.TrimSpace(in.Code))
+	if existing, found := st.apiContracts[code]; found {
+		existing.Method = in.Method
+		existing.Path = in.Path
+		existing.Summary = in.Summary
+		existing.AuthPolicy = in.AuthPolicy
+		existing.RequestSchemaMd = in.RequestSchemaMd
+		existing.ResponseSchemaMd = in.ResponseSchemaMd
+		existing.ErrorCodes = append([]int{}, in.ErrorCodes...)
+		existing.FrCodes = dedupStrings(in.FrCodes)
+		existing.ErdCodes = dedupStrings(in.ErdCodes)
+		existing.Version++
+		existing.UpdatedAt = now
+		st.apiContracts[code] = existing
+		return existing, nil
+	}
+	api := APIContract{
+		ID:               uuid.NewString(),
+		ProjectID:        projectID,
+		Code:             code,
+		Method:           in.Method,
+		Path:             in.Path,
+		Summary:          in.Summary,
+		AuthPolicy:       in.AuthPolicy,
+		RequestSchemaMd:  in.RequestSchemaMd,
+		ResponseSchemaMd: in.ResponseSchemaMd,
+		ErrorCodes:       append([]int{}, in.ErrorCodes...),
+		FrCodes:          dedupStrings(in.FrCodes),
+		ErdCodes:         dedupStrings(in.ErdCodes),
+		Version:          1,
+		UpdatedAt:        now,
+	}
+	st.apiContracts[code] = api
+	m.appendAuditLocked(st, "", "architect", "api_contract.upsert", code, "UPSERTED", in.Method+" "+in.Path)
+	return api, nil
 }
 
 func memberRoleRank(role string) int {

@@ -29,19 +29,31 @@ var (
 	docSlugPattern     = regexp.MustCompile(`^[a-z0-9-]{2,80}$`)
 	frCodePattern      = regexp.MustCompile(`^FR-[A-Z0-9]+-[0-9]{3,4}$`)
 	mockCodePattern    = regexp.MustCompile(`^MOCK-[0-9]{3,4}$`)
+	erdCodePattern     = regexp.MustCompile(`^ERD-[A-Z0-9_-]{2,40}$`)
+	apiCodePattern     = regexp.MustCompile(`^API-[A-Z0-9-]{2,40}$`)
+	tableNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,62}$`)
+	epicCodePattern    = regexp.MustCompile(`^EPIC-[0-9]{1,4}$`)
+	sprintCodePattern  = regexp.MustCompile(`^SPRINT-[0-9]{1,4}$`)
 	commitSHAPattern   = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
 )
 
 type Service struct {
 	Repo   Repository
 	Pepper []byte
+	Hub    *EventHub
 }
 
 func NewService(repo Repository, pepper []byte) *Service {
 	if repo == nil {
 		repo = NewMemoryRepository()
 	}
-	return &Service{Repo: repo, Pepper: pepper}
+	return &Service{Repo: repo, Pepper: pepper, Hub: NewEventHub()}
+}
+
+func (s *Service) publish(projectID string, kind string, entityCode string, summary string) {
+	if s.Hub != nil {
+		s.Hub.Publish(projectID, kind, entityCode, summary)
+	}
 }
 
 func (s *Service) ListProjects(ctx context.Context, ownerUserID string) ([]Project, error) {
@@ -264,11 +276,169 @@ func previewImpactFromWorkbench(wb ProjectWorkbench, adrID string) (ADRImpactPre
 	return computeImpactPreview(*target, *oldADR, wb.Tasks), nil
 }
 
+func (s *Service) UpsertEpic(ctx context.Context, userID string, projectID string, in UpsertEpicInput) (Epic, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return Epic{}, err
+	}
+	return s.upsertEpicForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertEpicForProject(ctx context.Context, projectID string, in UpsertEpicInput) (Epic, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Title = strings.TrimSpace(in.Title)
+	in.DescriptionMd = strings.TrimSpace(in.DescriptionMd)
+	if in.Code != "" && !epicCodePattern.MatchString(in.Code) {
+		return Epic{}, fault.New(fault.Invalid, "Epic code must match EPIC-1")
+	}
+	if in.Title == "" || len(in.Title) > 200 {
+		return Epic{}, fault.New(fault.Invalid, "Epic title must be 1-200 characters")
+	}
+	if in.Status == "" {
+		in.Status = "OPEN"
+	}
+	if !slices.Contains([]string{"OPEN", "IN_PROGRESS", "DONE", "CANCELLED"}, in.Status) {
+		return Epic{}, fault.New(fault.Invalid, "Invalid epic status")
+	}
+	if in.Priority == "" {
+		in.Priority = "P1"
+	}
+	if !slices.Contains([]string{"P0", "P1", "P2"}, in.Priority) {
+		return Epic{}, fault.New(fault.Invalid, "Invalid epic priority")
+	}
+	ep, err := s.Repo.UpsertEpic(ctx, projectID, in)
+	if err == nil {
+		s.publish(projectID, "epic.updated", ep.Code, ep.Title)
+	}
+	return ep, err
+}
+
+func (s *Service) UpsertSprint(ctx context.Context, userID string, projectID string, in UpsertSprintInput) (Sprint, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return Sprint{}, err
+	}
+	return s.upsertSprintForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertSprintForProject(ctx context.Context, projectID string, in UpsertSprintInput) (Sprint, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Name = strings.TrimSpace(in.Name)
+	in.GoalMd = strings.TrimSpace(in.GoalMd)
+	if in.Code != "" && !sprintCodePattern.MatchString(in.Code) {
+		return Sprint{}, fault.New(fault.Invalid, "Sprint code must match SPRINT-1")
+	}
+	if in.Name == "" || len(in.Name) > 140 {
+		return Sprint{}, fault.New(fault.Invalid, "Sprint name must be 1-140 characters")
+	}
+	if in.Status == "" {
+		in.Status = "PLANNING"
+	}
+	if !slices.Contains([]string{"PLANNING", "ACTIVE", "CLOSED"}, in.Status) {
+		return Sprint{}, fault.New(fault.Invalid, "Invalid sprint status")
+	}
+	if in.CapacityPoints == 0 {
+		in.CapacityPoints = 20
+	}
+	if in.CapacityPoints < 0 || in.CapacityPoints > 500 {
+		return Sprint{}, fault.New(fault.Invalid, "capacityPoints must be between 0 and 500")
+	}
+	sp, err := s.Repo.UpsertSprint(ctx, projectID, in)
+	if err == nil {
+		s.publish(projectID, "sprint.updated", sp.Code, sp.Status+": "+sp.Name)
+	}
+	return sp, err
+}
+
+func (s *Service) UpsertERDEntity(ctx context.Context, userID string, projectID string, in UpsertERDEntityInput) (ERDEntity, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return ERDEntity{}, err
+	}
+	return s.upsertERDEntityForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertERDEntityForProject(ctx context.Context, projectID string, in UpsertERDEntityInput) (ERDEntity, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.TableName = strings.ToLower(strings.TrimSpace(in.TableName))
+	if !erdCodePattern.MatchString(in.Code) {
+		return ERDEntity{}, fault.New(fault.Invalid, "ERD code must match ERD-USERS")
+	}
+	if !tableNamePattern.MatchString(in.TableName) {
+		return ERDEntity{}, fault.New(fault.Invalid, "tableName must be lowercase snake_case (2-63 chars)")
+	}
+	if len(in.Columns) > 80 || len(in.Indexes) > 40 || len(in.Relations) > 40 {
+		return ERDEntity{}, fault.New(fault.Invalid, "ERD entity exceeds column/index/relation limits")
+	}
+	if in.Columns == nil {
+		in.Columns = []ERDColumn{}
+	}
+	if in.Indexes == nil {
+		in.Indexes = []ERDIndex{}
+	}
+	if in.Relations == nil {
+		in.Relations = []ERDRelation{}
+	}
+	for i := range in.Relations {
+		card := strings.TrimSpace(in.Relations[i].Cardinality)
+		if card == "" {
+			card = "1:N"
+		}
+		if card != "1:1" && card != "1:N" && card != "N:M" {
+			return ERDEntity{}, fault.New(fault.Invalid, "Relation cardinality must be 1:1, 1:N, or N:M")
+		}
+		in.Relations[i].Cardinality = card
+	}
+	ent, err := s.Repo.UpsertERDEntity(ctx, projectID, in)
+	if err == nil {
+		s.publish(projectID, "erd.updated", ent.Code, ent.TableName)
+	}
+	return ent, err
+}
+
+func (s *Service) UpsertAPIContract(ctx context.Context, userID string, projectID string, in UpsertAPIContractInput) (APIContract, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return APIContract{}, err
+	}
+	return s.upsertAPIContractForProject(ctx, projectID, in)
+}
+
+func (s *Service) upsertAPIContractForProject(ctx context.Context, projectID string, in UpsertAPIContractInput) (APIContract, error) {
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	in.Method = strings.ToUpper(strings.TrimSpace(in.Method))
+	in.Path = strings.TrimSpace(in.Path)
+	in.Summary = strings.TrimSpace(in.Summary)
+	if !apiCodePattern.MatchString(in.Code) {
+		return APIContract{}, fault.New(fault.Invalid, "API contract code must match API-AUTH-LOGIN")
+	}
+	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, in.Method) {
+		return APIContract{}, fault.New(fault.Invalid, "Invalid HTTP method")
+	}
+	if in.Path == "" || len(in.Path) > 200 || !strings.HasPrefix(in.Path, "/") {
+		return APIContract{}, fault.New(fault.Invalid, "API path must start with / (max 200 chars)")
+	}
+	if in.Summary == "" || len(in.Summary) > 240 {
+		return APIContract{}, fault.New(fault.Invalid, "API summary is required (max 240 chars)")
+	}
+	if in.AuthPolicy == "" {
+		in.AuthPolicy = "SESSION"
+	}
+	if in.ErrorCodes == nil {
+		in.ErrorCodes = []int{}
+	}
+	api, err := s.Repo.UpsertAPIContract(ctx, projectID, in)
+	if err == nil {
+		s.publish(projectID, "api.updated", api.Code, api.Method+" "+api.Path)
+	}
+	return api, err
+}
+
 func (s *Service) AcceptADR(ctx context.Context, userID string, projectID string, adrID string, idempotencyKey string) (ADRAcceptOutcome, error) {
 	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin); err != nil {
 		return ADRAcceptOutcome{}, err
 	}
-	return s.Repo.AcceptADRAndApplyImpact(ctx, projectID, adrID, userID, idempotencyKey, "owner", "")
+	out, err := s.Repo.AcceptADRAndApplyImpact(ctx, projectID, adrID, userID, idempotencyKey, "owner", "")
+	if err == nil {
+		s.publish(projectID, "adr.accepted", out.ADR.Code, fmt.Sprintf("spawned %d refactor tasks", len(out.SpawnedTaskCodes)))
+	}
+	return out, err
 }
 
 func (s *Service) CreateTask(ctx context.Context, userID string, projectID string, in CreateTaskInput) (Task, error) {
@@ -343,9 +513,26 @@ func (s *Service) createTaskValidated(ctx context.Context, wb ProjectWorkbench, 
 	if err != nil {
 		return Task{}, err
 	}
+	if in.StoryPoints < 0 || in.StoryPoints > 100 {
+		return Task{}, fault.New(fault.Invalid, "storyPoints must be between 0 and 100")
+	}
+	if len(in.DependsOnCodes) > 0 {
+		if err = detectDependencyCycle(wb.Tasks, "", in.DependsOnCodes); err != nil {
+			return Task{}, err
+		}
+	}
 	in.AssigneeUserID = uid
 	in.AssigneeLabel = lbl
-	return s.Repo.CreateTask(ctx, wb.Project.ID, in, actorLabel, apiKeyPrefix)
+	in.EpicCode = strings.ToUpper(strings.TrimSpace(in.EpicCode))
+	in.SprintCode = strings.ToUpper(strings.TrimSpace(in.SprintCode))
+	in.DependsOnCodes = dedupStrings(in.DependsOnCodes)
+	in.ErdCodes = dedupStrings(in.ErdCodes)
+	in.ApiCodes = dedupStrings(in.ApiCodes)
+	created, err := s.Repo.CreateTask(ctx, wb.Project.ID, in, actorLabel, apiKeyPrefix)
+	if err == nil {
+		s.publish(wb.Project.ID, "task.created", created.Code, created.Title)
+	}
+	return created, err
 }
 
 func (s *Service) TransitionTask(ctx context.Context, userID string, projectID string, taskID string, in TransitionTaskInput) (Task, error) {
@@ -353,6 +540,10 @@ func (s *Service) TransitionTask(ctx context.Context, userID string, projectID s
 	if err != nil {
 		return Task{}, err
 	}
+	return s.transitionTaskValidated(ctx, wb, taskID, in)
+}
+
+func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkbench, taskID string, in TransitionTaskInput) (Task, error) {
 	if !slices.Contains([]string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}, in.Status) {
 		return Task{}, fault.New(fault.Invalid, "Invalid target status")
 	}
@@ -364,10 +555,57 @@ func (s *Service) TransitionTask(ctx context.Context, userID string, projectID s
 		in.AssigneeUserID = uid
 		in.AssigneeLabel = lbl
 	}
+	if in.UpdateStoryPoints && (in.StoryPoints < 0 || in.StoryPoints > 100) {
+		return Task{}, fault.New(fault.Invalid, "storyPoints must be between 0 and 100")
+	}
+	var current *Task
+	upper := strings.ToUpper(strings.TrimSpace(taskID))
+	for i := range wb.Tasks {
+		if wb.Tasks[i].ID == taskID || wb.Tasks[i].Code == upper {
+			current = &wb.Tasks[i]
+			break
+		}
+	}
+	if current != nil {
+		nextDeps := current.DependsOnCodes
+		if in.UpdateDependsOn {
+			nextDeps = dedupStrings(in.DependsOnCodes)
+			if err := detectDependencyCycle(wb.Tasks, current.Code, nextDeps); err != nil {
+				return Task{}, err
+			}
+			in.DependsOnCodes = nextDeps
+		}
+		if in.Status == "IN_PROGRESS" || in.Status == "IN_REVIEW" || in.Status == "DONE" {
+			if unmet := unmetDependencies(wb.Tasks, nextDeps); len(unmet) > 0 {
+				return Task{}, fault.New(fault.Duplicate, "BLOCKED_BY_DEPENDENCIES: complete "+strings.Join(unmet, ", ")+" first")
+			}
+		}
+		if in.Status == "DONE" {
+			checklist := current.DodChecklist
+			if in.UpdateDodChecklist {
+				checklist = in.DodChecklist
+			}
+			for _, item := range checklist {
+				if !item.Done {
+					return Task{}, fault.New(fault.Invalid, "DOD_INCOMPLETE: check all Definition of Done items before DONE ("+item.Label+")")
+				}
+			}
+		}
+	}
+	if in.UpdateEpicCode {
+		in.EpicCode = strings.ToUpper(strings.TrimSpace(in.EpicCode))
+	}
+	if in.UpdateSprintCode {
+		in.SprintCode = strings.ToUpper(strings.TrimSpace(in.SprintCode))
+	}
 	if in.ActorLabel == "" {
 		in.ActorLabel = "owner"
 	}
-	return s.Repo.TransitionTask(ctx, projectID, taskID, in)
+	updated, err := s.Repo.TransitionTask(ctx, wb.Project.ID, taskID, in)
+	if err == nil {
+		s.publish(wb.Project.ID, "task.updated", updated.Code, updated.Status)
+	}
+	return updated, err
 }
 
 func (s *Service) GetTaskCapsule(ctx context.Context, ownerUserID string, projectID string, taskCodeOrID string) (TaskCapsule, error) {
@@ -412,12 +650,27 @@ func buildCapsuleFromWorkbench(wb ProjectWorkbench, taskCodeOrID string) (TaskCa
 			mockups = append(mockups, mk)
 		}
 	}
+	erds := []ERDEntity{}
+	for _, e := range wb.ERDEntities {
+		if slices.Contains(target.ErdCodes, e.Code) {
+			erds = append(erds, e)
+		}
+	}
+	apis := []APIContract{}
+	for _, a := range wb.APIContracts {
+		if slices.Contains(target.ApiCodes, a.Code) {
+			apis = append(apis, a)
+		}
+	}
 	capsule := TaskCapsule{
 		Task:                   *target,
 		ActiveADRs:             activeADRs,
 		ExcludedSupersededADRs: excluded,
 		Requirements:           reqs,
 		Mockups:                mockups,
+		ERDEntities:            erds,
+		APIContracts:           apis,
+		BlockedByDependencies:  unmetDependencies(wb.Tasks, target.DependsOnCodes),
 	}
 	raw, _ := json.Marshal(capsule)
 	if len(raw) > MaxCapsuleBytes {
@@ -574,6 +827,14 @@ func buildProgressMarkdown(wb ProjectWorkbench) ProgressMarkdownResult {
 	fmt.Fprintf(&b, "| --- | --- | --- | --- | --- | --- | --- |\n")
 	fmt.Fprintf(&b, "| %d | %d | %d | %d | %d | %d | %d |\n\n",
 		counts["BACKLOG"], counts["READY"], counts["IN_PROGRESS"], counts["BLOCKED"], counts["IN_REVIEW"], counts["DONE"], counts["CANCELLED"])
+
+	b.WriteString("## Agile Scrum, ERD & API Summary\n\n")
+	fmt.Fprintf(&b, "- Active Sprint: `%s` | Story Points: `%d / %d` done (`%d` remaining)\n",
+		orDash(wb.Metrics.ActiveSprintCode), wb.Metrics.CompletedPoints, wb.Metrics.TotalPoints, wb.Metrics.RemainingPoints)
+	fmt.Fprintf(&b, "- Epics: `%d` | Sprints: `%d` | ERD Entities: `%d` | API Contracts: `%d`\n",
+		len(wb.Epics), len(wb.Sprints), len(wb.ERDEntities), len(wb.APIContracts))
+	fmt.Fprintf(&b, "- Avg Cycle Time: `%.1fh` | REFACTOR Ratio: `%.1f%%` | RTM Verified Coverage: `%.1f%%`\n\n",
+		wb.Metrics.AvgCycleTimeHrs, wb.Metrics.RefactorRatioPct, wb.Metrics.RtmCoveragePct)
 
 	b.WriteString("## Anggota Proyek\n\n")
 	if len(wb.Members) == 0 {
@@ -746,4 +1007,11 @@ func replaceCode(codes []string, oldCode string, newCode string) []string {
 		}
 	}
 	return dedupStrings(out)
+}
+
+func orDash(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "-"
+	}
+	return v
 }

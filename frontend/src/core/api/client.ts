@@ -86,6 +86,28 @@ export class ApiClient {
     return readReply(response, endpoint.data, endpoint.method !== "GET");
   }
 
+  /** Opens an authenticated SSE stream without placing bearer tokens in URLs. */
+  async stream<Path extends string>(
+    endpoint: Endpoint<Path, z.ZodUndefined, z.ZodUndefined, z.ZodType>,
+    params: Readonly<Record<PathParams<Path>, string>>,
+    signal: AbortSignal,
+    lastEventId?: string,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { Accept: "text/event-stream" };
+    if (lastEventId !== undefined && lastEventId.length > 0) {
+      headers["Last-Event-ID"] = lastEventId;
+    }
+    const outgoing: Outgoing = {
+      url: buildUrl(endpoint.path, params, undefined),
+      method: "GET",
+      body: undefined,
+      signal,
+      headers,
+      timeout: null,
+    };
+    return this.deliverSignedIn(outgoing);
+  }
+
   /** Follows every page, for pickers that need the whole list. */
   async all<Path extends string, Item>(
     endpoint: Endpoint<

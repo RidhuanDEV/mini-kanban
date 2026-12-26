@@ -196,6 +196,99 @@ describe("app", () => {
               version: 1,
             },
           ],
+          epics: [
+            {
+              id: ID,
+              code: "EPIC-1",
+              title: "Core Platform",
+              descriptionMd: "Scrum foundation",
+              status: "IN_PROGRESS",
+              priority: "P0",
+            },
+          ],
+          sprints: [
+            {
+              id: ID,
+              code: "SPR-1",
+              name: "Sprint 1 Foundation",
+              goalMd: "Ship Living ERD",
+              status: "ACTIVE",
+              startDate: "2026-12-20",
+              endDate: "2027-01-03",
+              capacityPoints: 13,
+              retroSummaryMd: "",
+              retroActions: [],
+            },
+          ],
+          erdEntities: [
+            {
+              id: ID,
+              code: "ERD-USERS",
+              tableName: "app_users",
+              descriptionMd: "Accounts table",
+              rlsEnabled: true,
+              columns: [
+                {
+                  name: "id",
+                  dataType: "uuid",
+                  primaryKey: true,
+                  foreignKey: "",
+                  nullable: false,
+                  unique: true,
+                  defaultVal: "",
+                },
+              ],
+              indexes: [],
+              relations: [],
+              posX: 40,
+              posY: 40,
+              version: 1,
+            },
+          ],
+          apiContracts: [
+            {
+              id: ID,
+              code: "API-AUTH-LOGIN",
+              method: "POST",
+              path: "/api/auth/login",
+              summary: "Issue session token",
+              authPolicy: "public",
+              requestSchemaMd: "{}",
+              responseSchemaMd: "{}",
+              errorCodes: [401],
+              frCodes: ["FR-AUTH-001"],
+              erdCodes: ["ERD-USERS"],
+              version: 1,
+            },
+          ],
+          metrics: {
+            activeSprintCode: "SPR-1",
+            totalPoints: 8,
+            completedPoints: 3,
+            remainingPoints: 5,
+            avgCycleTimeHrs: 4.5,
+            refactorRatioPct: 20,
+            rtmCoveragePct: 100,
+            burndown: [
+              { day: 0, ideal: 8, remaining: 8 },
+              { day: 1, ideal: 4, remaining: 5 },
+            ],
+            velocity: [{ sprintCode: "SPR-1", committed: 8, completed: 3 }],
+          },
+          rtm: [
+            {
+              frCode: "FR-AUTH-001",
+              frTitle: "Session Auth",
+              priority: "P0",
+              apiCodes: ["API-AUTH-LOGIN"],
+              erdCodes: ["ERD-USERS"],
+              mockCodes: ["MOCK-001"],
+              taskCodes: ["TASK-40"],
+              doneTasks: 0,
+              totalTasks: 1,
+              status: "IN_PROGRESS",
+            },
+          ],
           tasks: [taskItem],
           apiKeys: [],
           auditLogs: [],
@@ -248,8 +341,28 @@ describe("app", () => {
     expect(await accessibilityProblems()).toEqual([]);
 
     await userEvent.click(
-      screen.getByRole("button", { name: /3\. MCP API Keys/ }),
+      screen.getByRole("button", { name: /3\. ERD & API Contracts/ }),
     );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Living ERD Visualizer & Kontrak Skema",
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText("API-AUTH-LOGIN")).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /4\. Scrum, RTM & Metrics/ }),
+    );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Requirement Traceability Matrix (RTM)",
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText("Sprint 1 Foundation")).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: /5\. MCP Keys/ }));
     await userEvent.type(
       await screen.findByLabelText("Nama Agent / Klien MCP"),
       "antigravity-local",
@@ -271,7 +384,7 @@ describe("app", () => {
       ),
     ).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: /4\. Tim & PROGRESS\.md/ }),
+      screen.getByRole("button", { name: /6\. Tim & PROGRESS\.md/ }),
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Muat Snapshot PROGRESS.md" }),

@@ -10,7 +10,14 @@ import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
 import * as schema from "@/core/api/schemas";
-import type { ProjectMember, ProjectWorkbench, Task } from "@/core/api/schemas";
+import type {
+  ChecklistItem,
+  Epic,
+  ProjectMember,
+  ProjectWorkbench,
+  Sprint,
+  Task,
+} from "@/core/api/schemas";
 
 const taskTypeOptions = [
   { id: "FEATURE", name: "FEATURE" },
@@ -62,13 +69,29 @@ function parsePriority(raw: string): "P0" | "P1" | "P2" {
   return parsed.success && parsed.data !== undefined ? parsed.data : "P1";
 }
 
+function parseDodLines(raw: string): ChecklistItem[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((label, idx) => ({
+      id: `dod-${idx + 1}`,
+      label,
+      done: false,
+    }));
+}
+
 function CreateTaskDialog({
   projectId,
   members,
+  epics,
+  sprints,
   onClose,
 }: {
   projectId: string;
   members: readonly ProjectMember[];
+  epics: readonly Epic[];
+  sprints: readonly Sprint[];
   onClose: () => void;
 }) {
   const { notices } = useServices();
@@ -76,6 +99,14 @@ function CreateTaskDialog({
   const memberOptions = members.map((member) => ({
     id: member.userId,
     name: `${member.email} (${member.memberRole})`,
+  }));
+  const epicOptions = epics.map((epic) => ({
+    id: epic.code,
+    name: `${epic.code} · ${epic.title}`,
+  }));
+  const sprintOptions = sprints.map((sp) => ({
+    id: sp.code,
+    name: `${sp.code} · ${sp.name} (${sp.status})`,
   }));
 
   const form = useAppForm({
@@ -85,6 +116,13 @@ function CreateTaskDialog({
       priority: "P1",
       assigneeUserId: "",
       assigneeLabel: "",
+      epicCode: "",
+      sprintCode: "",
+      storyPoints: "0",
+      dependsCsv: "",
+      erdCsv: "",
+      apiCsv: "",
+      dodText: "",
       acceptanceCriteriaMd: "",
       frCsv: "",
       adrCsv: "",
@@ -94,6 +132,9 @@ function CreateTaskDialog({
     onSubmit: ({ value }) => {
       const uid = value.assigneeUserId.trim();
       const label = value.assigneeLabel.trim();
+      const pts = Number.parseInt(value.storyPoints, 10);
+      const epicCode = value.epicCode.trim().toUpperCase();
+      const sprintCode = value.sprintCode.trim().toUpperCase();
       const payload = {
         title: value.title.trim(),
         taskType: parseTaskType(value.taskType),
@@ -105,6 +146,13 @@ function CreateTaskDialog({
             : ("BACKLOG" as const),
         ...(uid.length > 0 ? { assigneeUserId: uid } : {}),
         ...(label.length > 0 ? { assigneeLabel: label } : {}),
+        ...(epicCode.length > 0 ? { epicCode } : {}),
+        ...(sprintCode.length > 0 ? { sprintCode } : {}),
+        storyPoints: Number.isFinite(pts) && pts >= 0 && pts <= 100 ? pts : 0,
+        dependsOnCodes: splitCsv(value.dependsCsv),
+        erdCodes: splitCsv(value.erdCsv),
+        apiCodes: splitCsv(value.apiCsv),
+        dodChecklist: parseDodLines(value.dodText),
         frCodes: splitCsv(value.frCsv),
         adrCodes: splitCsv(value.adrCsv),
         mockupCodes: splitCsv(value.mockupCsv),
@@ -198,6 +246,65 @@ function CreateTaskDialog({
                 label="Tautan ADR Aktif (pisahkan koma)"
                 hint="Contoh: ADR-001"
               />
+            )}
+          </form.AppField>
+          {epicOptions.length > 0 && (
+            <form.AppField name="epicCode">
+              {(field) => (
+                <field.Select
+                  label="Epic (opsional)"
+                  placeholder="Tanpa Epic"
+                  options={epicOptions}
+                />
+              )}
+            </form.AppField>
+          )}
+          {sprintOptions.length > 0 && (
+            <form.AppField name="sprintCode">
+              {(field) => (
+                <field.Select
+                  label="Sprint (opsional)"
+                  placeholder="Product Backlog"
+                  options={sprintOptions}
+                />
+              )}
+            </form.AppField>
+          )}
+          <form.AppField name="storyPoints">
+            {(field) => (
+              <field.Text
+                label="Story Points (0-100)"
+                hint="Fibonacci: 1, 2, 3, 5, 8"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="dependsCsv">
+            {(field) => (
+              <field.Text
+                label="Depends On (pisahkan koma)"
+                hint="Contoh: TASK-1, TASK-2"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="erdCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan ERD (pisahkan koma)"
+                hint="Contoh: ERD-USERS"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="apiCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan Kontrak API (pisahkan koma)"
+                hint="Contoh: API-AUTH-LOGIN"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="dodText">
+            {(field) => (
+              <field.LongText label="Definition of Done (1 checklist per baris; wajib selesai sebelum DONE)" />
             )}
           </form.AppField>
           <form.AppField name="mockupCsv">
@@ -321,8 +428,19 @@ function TaskCard({
   const specChain = [
     ...item.frCodes,
     ...item.adrCodes,
+    ...item.erdCodes,
+    ...item.apiCodes,
     ...item.mockupCodes,
   ].join(" · ");
+  const agileMeta = [
+    item.epicCode,
+    item.sprintCode,
+    item.storyPoints > 0 ? `${item.storyPoints} pts` : "",
+  ]
+    .filter((v) => v.length > 0)
+    .join(" · ");
+  const dodDone = item.dodChecklist.filter((c) => c.done).length;
+  const dodTotal = item.dodChecklist.length;
 
   const classes = [
     "kanban-card",
@@ -368,8 +486,53 @@ function TaskCard({
         <span className="mono">{item.priority}</span>
       </div>
       <h2>{item.title}</h2>
+      {agileMeta.length > 0 && (
+        <span className="assignee-chip">{agileMeta}</span>
+      )}
       {item.assigneeLabel.length > 0 && (
         <span className="assignee-chip">{`PIC: ${item.assigneeLabel}`}</span>
+      )}
+      {item.dependsOnCodes.length > 0 && (
+        <p className="mono">{`DEPENDS: ${item.dependsOnCodes.join(", ")}`}</p>
+      )}
+      {dodTotal > 0 && (
+        <div className="stack">
+          <span className="mono">{`DoD: ${dodDone}/${dodTotal}`}</span>
+          {canMutate && (
+            <ul className="dod-list">
+              {item.dodChecklist.map((entry) => (
+                <li key={entry.id} className="dod-item">
+                  <Button
+                    variant={entry.done ? "primary" : "quiet"}
+                    disabled={transition.isPending}
+                    onClick={() => {
+                      const nextDod = item.dodChecklist.map((c) =>
+                        c.id === entry.id ? { ...c, done: !c.done } : c,
+                      );
+                      transition.mutate(
+                        {
+                          params: { id: projectId, taskId: item.code },
+                          body: {
+                            status: parseTaskStatus(item.status),
+                            expectedVersion: item.version,
+                            dodChecklist: nextDod,
+                          },
+                        },
+                        {
+                          onError: (err) => {
+                            notices.danger(describeError(err));
+                          },
+                        },
+                      );
+                    }}
+                  >
+                    {`${entry.done ? "[x]" : "[ ]"} ${entry.label}`}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {specChain.length > 0 && <p className="spec-strip">{specChain}</p>}
       {item.claimedByAgent.length > 0 && (
@@ -455,6 +618,37 @@ function CapsuleInspector({
                 </dd>
               </div>
               <div>
+                <dt>Entitas ERD Tertaut</dt>
+                <dd className="mono">
+                  {data.erdEntities.length === 0
+                    ? "Tidak ada ERD tertaut"
+                    : data.erdEntities
+                        .map((ent) => `${ent.code} (${ent.tableName})`)
+                        .join(" | ")}
+                </dd>
+              </div>
+              <div>
+                <dt>Kontrak API Tertaut</dt>
+                <dd className="mono">
+                  {data.apiContracts.length === 0
+                    ? "Tidak ada kontrak API tertaut"
+                    : data.apiContracts
+                        .map(
+                          (apiItem) =>
+                            `${apiItem.code}: ${apiItem.method} ${apiItem.path}`,
+                        )
+                        .join(" | ")}
+                </dd>
+              </div>
+              {data.blockedByDependencies.length > 0 && (
+                <div>
+                  <dt>Terblokir Dependensi</dt>
+                  <dd className="field-error">
+                    {data.blockedByDependencies.join(", ")}
+                  </dd>
+                </div>
+              )}
+              <div>
                 <dt>File Kode Terdampak / Receipt</dt>
                 <dd className="mono">
                   {data.task.touchedFiles.length === 0
@@ -494,6 +688,30 @@ function filterTasksByAssignee(
   );
 }
 
+function parseTaskStatus(raw: string): TaskStatus {
+  const parsed = schema.transitionTask.shape.status.safeParse(raw);
+  return parsed.success ? parsed.data : "BACKLOG";
+}
+
+function filterTasksBySprint(
+  tasks: readonly Task[],
+  sprintFilter: string,
+  activeSprintCode: string,
+): Task[] {
+  if (sprintFilter === "ALL") {
+    return [...tasks];
+  }
+  if (sprintFilter === "ACTIVE") {
+    return activeSprintCode.length === 0
+      ? []
+      : tasks.filter((item) => item.sprintCode === activeSprintCode);
+  }
+  if (sprintFilter === "BACKLOG_POOL") {
+    return tasks.filter((item) => item.sprintCode.length === 0);
+  }
+  return tasks.filter((item) => item.sprintCode === sprintFilter);
+}
+
 export function KanbanBoardPanel({
   workbench,
 }: {
@@ -506,12 +724,20 @@ export function KanbanBoardPanel({
 
   const [creating, setCreating] = useState(false);
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
+  const [sprintFilter, setSprintFilter] = useState<string>("ALL");
   const firstCode = workbench.tasks[0]?.code ?? null;
   const [selectedTask, setSelectedTask] = useState<string | null>(firstCode);
   const activeTaskCode = selectedTask ?? firstCode;
+  const activeSprintCode =
+    workbench.sprints.find((sp) => sp.status === "ACTIVE")?.code ?? "";
 
-  const filteredTasks = filterTasksByAssignee(
+  const sprintFiltered = filterTasksBySprint(
     workbench.tasks,
+    sprintFilter,
+    activeSprintCode,
+  );
+  const filteredTasks = filterTasksByAssignee(
+    sprintFiltered,
     assigneeFilter,
     myUserId,
   );
@@ -538,6 +764,48 @@ export function KanbanBoardPanel({
           </Button>
         )}
       </div>
+
+      {workbench.sprints.length > 0 && (
+        <div className="row" role="region" aria-label="Filter Sprint">
+          <Button
+            variant={sprintFilter === "ALL" ? "primary" : "quiet"}
+            onClick={() => {
+              setSprintFilter("ALL");
+            }}
+          >
+            Semua Sprint
+          </Button>
+          {activeSprintCode.length > 0 && (
+            <Button
+              variant={sprintFilter === "ACTIVE" ? "primary" : "quiet"}
+              onClick={() => {
+                setSprintFilter("ACTIVE");
+              }}
+            >
+              {`Sprint Aktif (${activeSprintCode})`}
+            </Button>
+          )}
+          <Button
+            variant={sprintFilter === "BACKLOG_POOL" ? "primary" : "quiet"}
+            onClick={() => {
+              setSprintFilter("BACKLOG_POOL");
+            }}
+          >
+            Product Backlog
+          </Button>
+          {workbench.sprints.map((sp) => (
+            <Button
+              key={sp.id}
+              variant={sprintFilter === sp.code ? "primary" : "quiet"}
+              onClick={() => {
+                setSprintFilter(sp.code);
+              }}
+            >
+              {sp.code}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {workbench.tasks.length > 0 && (
         <div className="row" role="region" aria-label="Filter Assignee">
@@ -670,6 +938,8 @@ export function KanbanBoardPanel({
         <CreateTaskDialog
           projectId={workbench.project.id}
           members={workbench.members}
+          epics={workbench.epics}
+          sprints={workbench.sprints}
           onClose={() => {
             setCreating(false);
           }}

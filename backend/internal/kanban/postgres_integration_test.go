@@ -152,6 +152,43 @@ func TestPostgresRepositoryTeamAndIdempotency(t *testing.T) {
 		t.Fatalf("expected duplicate commit skipped on replay, got %+v", syncRes2)
 	}
 
+	// Verify Agile Scrum, Living ERD, API Contract, Dependencies & DoD persistence in Postgres v8.
+	ep, err := svc.UpsertEpic(ctx, ownerID, proj.ID, UpsertEpicInput{Title: "Core Scrum", Priority: "P0"})
+	if err != nil || ep.Code != "EPIC-1" {
+		t.Fatalf("Postgres UpsertEpic: %v %+v", err, ep)
+	}
+	sp1, err := svc.UpsertSprint(ctx, ownerID, proj.ID, UpsertSprintInput{Name: "Sprint One", Status: "ACTIVE", CapacityPoints: 13})
+	if err != nil || sp1.Code != "SPRINT-1" {
+		t.Fatalf("Postgres UpsertSprint 1: %v %+v", err, sp1)
+	}
+	if _, err = svc.UpsertSprint(ctx, ownerID, proj.ID, UpsertSprintInput{Name: "Sprint Two", Status: "ACTIVE", CapacityPoints: 8}); err == nil {
+		t.Fatal("mk_sprints_one_active_idx must reject a second ACTIVE sprint in Postgres")
+	}
+	if _, err = svc.UpsertERDEntity(ctx, ownerID, proj.ID, UpsertERDEntityInput{
+		Code: "ERD-ACCOUNTS", TableName: "accounts", RLSEnabled: true,
+		Columns: []ERDColumn{{Name: "id", DataType: "uuid", PrimaryKey: true}, {Name: "email", DataType: "text", Unique: true}},
+	}); err != nil {
+		t.Fatalf("Postgres UpsertERDEntity: %v", err)
+	}
+	if _, err = svc.UpsertAPIContract(ctx, ownerID, proj.ID, UpsertAPIContractInput{
+		Code: "API-ACCOUNTS-LIST", Method: "GET", Path: "/api/accounts", Summary: "List accounts",
+		ErdCodes: []string{"ERD-ACCOUNTS"},
+	}); err != nil {
+		t.Fatalf("Postgres UpsertAPIContract: %v", err)
+	}
+	scrumTask, err := svc.CreateTask(ctx, memberID, proj.ID, CreateTaskInput{
+		Title: "Wire accounts endpoint", Status: "READY", AcceptanceCriteriaMd: "Returns JSON list",
+		EpicCode: ep.Code, SprintCode: sp1.Code, StoryPoints: 5,
+		ErdCodes: []string{"ERD-ACCOUNTS"}, ApiCodes: []string{"API-ACCOUNTS-LIST"},
+		DodChecklist: []ChecklistItem{{ID: "c1", Label: "Integration test green", Done: true}},
+	})
+	if err != nil {
+		t.Fatalf("Postgres CreateTask scrum: %v", err)
+	}
+	if scrumTask.SprintCode != sp1.Code || scrumTask.StoryPoints != 5 || len(scrumTask.DodChecklist) != 1 {
+		t.Fatalf("Postgres scrum task fields not persisted: %+v", scrumTask)
+	}
+
 	if err = svc.RemoveProjectMember(ctx, ownerID, proj.ID, memberID); err != nil {
 		t.Fatal(err)
 	}

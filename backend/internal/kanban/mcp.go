@@ -168,6 +168,16 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 				return map[string]any{"kind": "MOCKUP", "mockup": mk}, nil
 			}
 		}
+		for _, e := range wb.ERDEntities {
+			if strings.EqualFold(e.Code, needle) || strings.EqualFold(e.TableName, needle) {
+				return map[string]any{"kind": "ERD_ENTITY", "entity": e, "mermaid": buildMermaidERD([]ERDEntity{e})}, nil
+			}
+		}
+		for _, a := range wb.APIContracts {
+			if strings.EqualFold(a.Code, needle) {
+				return map[string]any{"kind": "API_CONTRACT", "contract": a}, nil
+			}
+		}
 		return nil, &JSONRPCError{Code: -32004, Message: "Spec target not found: " + needle}
 
 	case "propose_or_update_spec":
@@ -262,17 +272,24 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement or agent:architect"}
 		}
 		var args struct {
-			TaskType             string   `json:"taskType"`
-			Title                string   `json:"title"`
-			DescriptionMd        string   `json:"descriptionMd"`
-			AcceptanceCriteriaMd string   `json:"acceptanceCriteriaMd"`
-			Status               string   `json:"status"`
-			Priority             string   `json:"priority"`
-			AssigneeLabel        string   `json:"assigneeLabel"`
-			FrCodes              []string `json:"frCodes"`
-			AdrCodes             []string `json:"adrCodes"`
-			MockupCodes          []string `json:"mockupCodes"`
-			IdempotencyKey       string   `json:"idempotencyKey"`
+			TaskType             string          `json:"taskType"`
+			Title                string          `json:"title"`
+			DescriptionMd        string          `json:"descriptionMd"`
+			AcceptanceCriteriaMd string          `json:"acceptanceCriteriaMd"`
+			Status               string          `json:"status"`
+			Priority             string          `json:"priority"`
+			AssigneeLabel        string          `json:"assigneeLabel"`
+			EpicCode             string          `json:"epicCode"`
+			SprintCode           string          `json:"sprintCode"`
+			StoryPoints          int             `json:"storyPoints"`
+			DependsOnCodes       []string        `json:"dependsOnCodes"`
+			ErdCodes             []string        `json:"erdCodes"`
+			ApiCodes             []string        `json:"apiCodes"`
+			DodChecklist         []ChecklistItem `json:"dodChecklist"`
+			FrCodes              []string        `json:"frCodes"`
+			AdrCodes             []string        `json:"adrCodes"`
+			MockupCodes          []string        `json:"mockupCodes"`
+			IdempotencyKey       string          `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
 			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments: title and idempotencyKey are required"}
@@ -285,7 +302,9 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			TaskType: args.TaskType, Title: args.Title, DescriptionMd: args.DescriptionMd,
 			AcceptanceCriteriaMd: args.AcceptanceCriteriaMd, Status: args.Status, Priority: args.Priority,
 			AssigneeLabel: args.AssigneeLabel,
-			FrCodes:       args.FrCodes, AdrCodes: args.AdrCodes, MockupCodes: args.MockupCodes,
+			EpicCode:      args.EpicCode, SprintCode: args.SprintCode, StoryPoints: args.StoryPoints,
+			DependsOnCodes: args.DependsOnCodes, ErdCodes: args.ErdCodes, ApiCodes: args.ApiCodes, DodChecklist: args.DodChecklist,
+			FrCodes: args.FrCodes, AdrCodes: args.AdrCodes, MockupCodes: args.MockupCodes,
 		}, key.Name, key.KeyPrefix)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
@@ -338,9 +357,11 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires read:tasks"}
 		}
 		var args struct {
-			Status   string `json:"status"`
-			TaskType string `json:"taskType"`
-			Assignee string `json:"assignee"`
+			Status     string `json:"status"`
+			TaskType   string `json:"taskType"`
+			Assignee   string `json:"assignee"`
+			SprintCode string `json:"sprintCode"`
+			EpicCode   string `json:"epicCode"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil {
 			return nil, &JSONRPCError{Code: -32602, Message: "Invalid filter parameters"}
@@ -356,6 +377,12 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 				continue
 			}
 			if args.TaskType != "" && !strings.EqualFold(t.TaskType, args.TaskType) {
+				continue
+			}
+			if args.SprintCode != "" && !strings.EqualFold(t.SprintCode, args.SprintCode) {
+				continue
+			}
+			if args.EpicCode != "" && !strings.EqualFold(t.EpicCode, args.EpicCode) {
 				continue
 			}
 			if assigneeNeedle != "" {
@@ -395,9 +422,23 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			agentLabel = key.Name
 		}
 		leaseUntil := time.Now().UTC().Add(DefaultLeaseTTL)
+		preWb, err := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		upperTask := strings.ToUpper(strings.TrimSpace(args.TaskCode))
+		for _, t := range preWb.Tasks {
+			if t.Code == upperTask || t.ID == args.TaskCode {
+				if unmet := unmetDependencies(preWb.Tasks, t.DependsOnCodes); len(unmet) > 0 {
+					return nil, &JSONRPCError{Code: -32009, Message: "BLOCKED_BY_DEPENDENCIES: complete " + strings.Join(unmet, ", ") + " first"}
+				}
+				break
+			}
+		}
 		if _, err := s.Repo.ClaimTaskLease(ctx, key.ProjectID, args.TaskCode, agentLabel, key.ID, key.KeyPrefix, leaseUntil); err != nil {
 			return nil, &JSONRPCError{Code: -32009, Message: err.Error()}
 		}
+		s.publish(key.ProjectID, "task.claimed", upperTask, agentLabel)
 		wb, err := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
@@ -413,16 +454,23 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement"}
 		}
 		var args struct {
-			TaskCode            string   `json:"taskCode"`
-			Status              string   `json:"status"`
-			ExpectedVersion     int      `json:"expectedVersion"`
-			BlockedReason       string   `json:"blockedReason"`
-			AssigneeLabel       string   `json:"assigneeLabel"`
-			TouchedFiles        []string `json:"touchedFiles"`
-			VerificationSummary string   `json:"verificationSummary"`
-			GitCommitSha        string   `json:"gitCommitSha"`
-			CompliedAdrCodes    []string `json:"compliedAdrCodes"`
-			IdempotencyKey      string   `json:"idempotencyKey"`
+			TaskCode            string          `json:"taskCode"`
+			Status              string          `json:"status"`
+			ExpectedVersion     int             `json:"expectedVersion"`
+			BlockedReason       string          `json:"blockedReason"`
+			AssigneeLabel       string          `json:"assigneeLabel"`
+			EpicCode            string          `json:"epicCode"`
+			SprintCode          string          `json:"sprintCode"`
+			StoryPoints         *int            `json:"storyPoints"`
+			DependsOnCodes      []string        `json:"dependsOnCodes"`
+			ErdCodes            []string        `json:"erdCodes"`
+			ApiCodes            []string        `json:"apiCodes"`
+			DodChecklist        []ChecklistItem `json:"dodChecklist"`
+			TouchedFiles        []string        `json:"touchedFiles"`
+			VerificationSummary string          `json:"verificationSummary"`
+			GitCommitSha        string          `json:"gitCommitSha"`
+			CompliedAdrCodes    []string        `json:"compliedAdrCodes"`
+			IdempotencyKey      string          `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.TaskCode) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
 			return nil, &JSONRPCError{Code: -32602, Message: "taskCode, status, and idempotencyKey are required"}
@@ -441,25 +489,43 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 				return nil, &JSONRPCError{Code: -32602, Message: "INVALID_IMPLEMENTATION_RECEIPT: touchedFiles and verificationSummary are mandatory for IN_REVIEW/DONE"}
 			}
 		}
+		wb, wbErr := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
+		if wbErr != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: wbErr.Error()}
+		}
 		assigneeUID := ""
 		assigneeLbl := strings.TrimSpace(args.AssigneeLabel)
 		if assigneeLbl != "" {
-			wb, wbErr := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
-			if wbErr != nil {
-				return nil, &JSONRPCError{Code: -32000, Message: wbErr.Error()}
-			}
 			var rErr error
 			assigneeUID, assigneeLbl, rErr = resolveAssignee(wb, "", assigneeLbl)
 			if rErr != nil {
 				return nil, &JSONRPCError{Code: -32602, Message: rErr.Error()}
 			}
 		}
-		updated, err := s.Repo.TransitionTask(ctx, key.ProjectID, args.TaskCode, TransitionTaskInput{
+		spVal := 0
+		if args.StoryPoints != nil {
+			spVal = *args.StoryPoints
+		}
+		updated, err := s.transitionTaskValidated(ctx, wb, args.TaskCode, TransitionTaskInput{
 			Status:              status,
 			ExpectedVersion:     args.ExpectedVersion,
 			BlockedReason:       args.BlockedReason,
 			AssigneeUserID:      assigneeUID,
 			AssigneeLabel:       assigneeLbl,
+			EpicCode:            args.EpicCode,
+			UpdateEpicCode:      args.EpicCode != "",
+			SprintCode:          args.SprintCode,
+			UpdateSprintCode:    args.SprintCode != "",
+			StoryPoints:         spVal,
+			UpdateStoryPoints:   args.StoryPoints != nil,
+			DependsOnCodes:      args.DependsOnCodes,
+			UpdateDependsOn:     args.DependsOnCodes != nil,
+			ErdCodes:            args.ErdCodes,
+			UpdateErdCodes:      args.ErdCodes != nil,
+			ApiCodes:            args.ApiCodes,
+			UpdateApiCodes:      args.ApiCodes != nil,
+			DodChecklist:        args.DodChecklist,
+			UpdateDodChecklist:  args.DodChecklist != nil,
 			TouchedFiles:        args.TouchedFiles,
 			VerificationSummary: args.VerificationSummary,
 			GitCommitSha:        args.GitCommitSha,
@@ -502,6 +568,127 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
 		}
 		return res, nil
+
+	case "upsert_erd_entity":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			Code           string        `json:"code"`
+			TableName      string        `json:"tableName"`
+			DescriptionMd  string        `json:"descriptionMd"`
+			RLSEnabled     bool          `json:"rlsEnabled"`
+			Columns        []ERDColumn   `json:"columns"`
+			Indexes        []ERDIndex    `json:"indexes"`
+			Relations      []ERDRelation `json:"relations"`
+			PosX           int           `json:"posX"`
+			PosY           int           `json:"posY"`
+			IdempotencyKey string        `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		ent, err := s.upsertERDEntityForProject(ctx, key.ProjectID, UpsertERDEntityInput{
+			Code: args.Code, TableName: args.TableName, DescriptionMd: args.DescriptionMd,
+			RLSEnabled: args.RLSEnabled, Columns: args.Columns, Indexes: args.Indexes,
+			Relations: args.Relations, PosX: args.PosX, PosY: args.PosY,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return map[string]any{"status": "UPSERTED", "entity": ent, "mermaid": buildMermaidERD([]ERDEntity{ent})}, nil
+
+	case "upsert_api_contract":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			Code             string   `json:"code"`
+			Method           string   `json:"method"`
+			Path             string   `json:"path"`
+			Summary          string   `json:"summary"`
+			AuthPolicy       string   `json:"authPolicy"`
+			RequestSchemaMd  string   `json:"requestSchemaMd"`
+			ResponseSchemaMd string   `json:"responseSchemaMd"`
+			ErrorCodes       []int    `json:"errorCodes"`
+			FrCodes          []string `json:"frCodes"`
+			ErdCodes         []string `json:"erdCodes"`
+			IdempotencyKey   string   `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		contract, err := s.upsertAPIContractForProject(ctx, key.ProjectID, UpsertAPIContractInput{
+			Code: args.Code, Method: args.Method, Path: args.Path, Summary: args.Summary,
+			AuthPolicy: args.AuthPolicy, RequestSchemaMd: args.RequestSchemaMd, ResponseSchemaMd: args.ResponseSchemaMd,
+			ErrorCodes: args.ErrorCodes, FrCodes: args.FrCodes, ErdCodes: args.ErdCodes,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return map[string]any{"status": "UPSERTED", "contract": contract}, nil
+
+	case "manage_scrum_planning":
+		if !hasScope(ScopeAgentArchitect) && !hasScope(ScopeAgentImplement) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect or agent:implement"}
+		}
+		var args struct {
+			Kind           string   `json:"kind"`
+			Code           string   `json:"code"`
+			Title          string   `json:"title"`
+			DescriptionMd  string   `json:"descriptionMd"`
+			Status         string   `json:"status"`
+			Priority       string   `json:"priority"`
+			StartDate      string   `json:"startDate"`
+			EndDate        string   `json:"endDate"`
+			CapacityPoints int      `json:"capacityPoints"`
+			RetroSummaryMd string   `json:"retroSummaryMd"`
+			RetroActions   []string `json:"retroActions"`
+			IdempotencyKey string   `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		switch strings.ToUpper(strings.TrimSpace(args.Kind)) {
+		case "EPIC":
+			ep, err := s.upsertEpicForProject(ctx, key.ProjectID, UpsertEpicInput{
+				Code: args.Code, Title: args.Title, DescriptionMd: args.DescriptionMd, Status: args.Status, Priority: args.Priority,
+			})
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return map[string]any{"status": "UPSERTED", "epic": ep}, nil
+		case "SPRINT":
+			sp, err := s.upsertSprintForProject(ctx, key.ProjectID, UpsertSprintInput{
+				Code: args.Code, Name: args.Title, GoalMd: args.DescriptionMd, Status: args.Status,
+				StartDate: args.StartDate, EndDate: args.EndDate, CapacityPoints: args.CapacityPoints,
+				RetroSummaryMd: args.RetroSummaryMd, RetroActions: args.RetroActions,
+			})
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return map[string]any{"status": "UPSERTED", "sprint": sp}, nil
+		default:
+			return nil, &JSONRPCError{Code: -32602, Message: "kind must be EPIC or SPRINT"}
+		}
+
+	case "get_traceability_and_metrics":
+		if !hasScope(ScopeReadSpecs) || !hasScope(ScopeReadTasks) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires read:specs and read:tasks"}
+		}
+		var args struct{}
+		if err := strictDecode(rawArgs, &args); err != nil {
+			return nil, &JSONRPCError{Code: -32602, Message: "get_traceability_and_metrics accepts no arguments"}
+		}
+		wb, err := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return map[string]any{
+			"metrics":    wb.Metrics,
+			"rtm":        wb.RTM,
+			"mermaidErd": buildMermaidERD(wb.ERDEntities),
+		}, nil
 
 	default:
 		return nil, &JSONRPCError{Code: -32601, Message: "Unknown MCP tool: " + name}
@@ -597,14 +784,16 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "get_kanban_board",
-			"description": "List Kanban cards in the bound project with optional status, taskType, and assignee filters.",
+			"description": "List Kanban cards in the bound project with optional status, taskType, assignee, sprintCode, and epicCode filters.",
 			"annotations": map[string]any{"readOnlyHint": true},
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"status":   map[string]any{"type": "string"},
-					"taskType": map[string]any{"type": "string"},
-					"assignee": map[string]any{"type": "string"},
+					"status":     map[string]any{"type": "string"},
+					"taskType":   map[string]any{"type": "string"},
+					"assignee":   map[string]any{"type": "string"},
+					"sprintCode": map[string]any{"type": "string"},
+					"epicCode":   map[string]any{"type": "string"},
 				},
 				"additionalProperties": false,
 			},
@@ -659,6 +848,13 @@ func mcpToolDefinitions() []map[string]any {
 					"status":               map[string]any{"type": "string", "enum": []string{"BACKLOG", "READY"}},
 					"priority":             map[string]any{"type": "string", "enum": []string{"P0", "P1", "P2"}},
 					"assigneeLabel":        map[string]any{"type": "string"},
+					"epicCode":             map[string]any{"type": "string"},
+					"sprintCode":           map[string]any{"type": "string"},
+					"storyPoints":          map[string]any{"type": "integer"},
+					"dependsOnCodes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"erdCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"apiCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"dodChecklist":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
 					"frCodes":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"adrCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"mockupCodes":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -680,6 +876,13 @@ func mcpToolDefinitions() []map[string]any {
 					"expectedVersion":     map[string]any{"type": "integer"},
 					"blockedReason":       map[string]any{"type": "string"},
 					"assigneeLabel":       map[string]any{"type": "string"},
+					"epicCode":            map[string]any{"type": "string"},
+					"sprintCode":          map[string]any{"type": "string"},
+					"storyPoints":         map[string]any{"type": "integer"},
+					"dependsOnCodes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"erdCodes":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"apiCodes":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"dodChecklist":        map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
 					"touchedFiles":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"verificationSummary": map[string]any{"type": "string"},
 					"gitCommitSha":        map[string]any{"type": "string"},
@@ -721,7 +924,86 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "export_progress_markdown",
-			"description": "Generate a secret-free PROGRESS.md Markdown snapshot summarizing Kanban status counts, members, active ACCEPTED ADRs, and task rows.",
+			"description": "Generate a secret-free PROGRESS.md Markdown snapshot summarizing Kanban status counts, sprint metrics, RTM coverage, active ADRs, and task rows.",
+			"annotations": map[string]any{"readOnlyHint": true},
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "upsert_erd_entity",
+			"description": "Create or update a Living ERD entity schema (ERD-*) with columns, indexes, relations, RLS flag, and canvas position. Breaking column changes flag linked DONE tasks.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code":           map[string]any{"type": "string"},
+					"tableName":      map[string]any{"type": "string"},
+					"descriptionMd":  map[string]any{"type": "string"},
+					"rlsEnabled":     map[string]any{"type": "boolean"},
+					"columns":        map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"indexes":        map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"relations":      map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"posX":           map[string]any{"type": "integer"},
+					"posY":           map[string]any{"type": "integer"},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"code", "tableName", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "upsert_api_contract",
+			"description": "Create or update a Living API Contract (API-*) linked to FR-* requirements and ERD-* entities.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code":             map[string]any{"type": "string"},
+					"method":           map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}},
+					"path":             map[string]any{"type": "string"},
+					"summary":          map[string]any{"type": "string"},
+					"authPolicy":       map[string]any{"type": "string"},
+					"requestSchemaMd":  map[string]any{"type": "string"},
+					"responseSchemaMd": map[string]any{"type": "string"},
+					"errorCodes":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					"frCodes":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"erdCodes":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"idempotencyKey":   map[string]any{"type": "string"},
+				},
+				"required":             []string{"code", "method", "path", "summary", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "manage_scrum_planning",
+			"description": "Create or update an Agile Scrum EPIC or SPRINT (including goal, dates, capacityPoints, and retrospective actions). Enforces at most one ACTIVE sprint per project.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"kind":           map[string]any{"type": "string", "enum": []string{"EPIC", "SPRINT"}},
+					"code":           map[string]any{"type": "string"},
+					"title":          map[string]any{"type": "string"},
+					"descriptionMd":  map[string]any{"type": "string"},
+					"status":         map[string]any{"type": "string"},
+					"priority":       map[string]any{"type": "string", "enum": []string{"P0", "P1", "P2"}},
+					"startDate":      map[string]any{"type": "string"},
+					"endDate":        map[string]any{"type": "string"},
+					"capacityPoints": map[string]any{"type": "integer"},
+					"retroSummaryMd": map[string]any{"type": "string"},
+					"retroActions":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"kind", "title", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "get_traceability_and_metrics",
+			"description": "Return the Requirement Traceability Matrix (FR <-> API <-> ERD <-> MOCK <-> TASK), Sprint burndown/velocity metrics, and Mermaid erDiagram string.",
 			"annotations": map[string]any{"readOnlyHint": true},
 			"inputSchema": map[string]any{
 				"type":                 "object",

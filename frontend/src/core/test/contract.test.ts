@@ -73,6 +73,26 @@ describe("request schemas", () => {
       schema.newTask,
       { title: "Build UI", assigneeLabel: "x".repeat(121) },
     ],
+    [
+      "an ERD entity with invalid code format",
+      schema.upsertErdEntity,
+      { code: "BAD", tableName: "users", rlsEnabled: true, columns: [] },
+    ],
+    [
+      "an API contract with invalid code format",
+      schema.upsertApiContract,
+      { code: "WRONG", method: "GET", path: "/api/x", summary: "x" },
+    ],
+    [
+      "a sprint with negative capacity points",
+      schema.upsertSprint,
+      { name: "Sprint 1", capacityPoints: -5 },
+    ],
+    [
+      "a task with story points above 100",
+      schema.newTask,
+      { title: "Too big", storyPoints: 101 },
+    ],
   ])("refuses %s", (_case, target, value) => {
     expect(target.safeParse(value).success).toBe(false);
   });

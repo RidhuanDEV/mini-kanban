@@ -325,3 +325,131 @@ func TestTeamRolesGitSyncAndProgressMarkdown(t *testing.T) {
 		t.Fatalf("invalid PROGRESS.md snapshot: %s", md.Markdown)
 	}
 }
+
+func TestAgileScrumDAGDoDERDDriftAndEventHub(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(NewMemoryRepository(), []byte("unit-test-pepper-at-least-32-bytes!!"))
+	owner := "00000000-0000-4000-8000-000000000201"
+	proj, err := svc.CreateProject(ctx, owner, CreateProjectInput{Code: "AGILE-1", Name: "Agile Suite", WipLimit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// EventHub replay + snapshot_required overflow probe.
+	ch, _, _, unsub := svc.Hub.Subscribe(proj.ID, 0)
+	defer unsub()
+	for i := 0; i < 70; i++ {
+		svc.publish(proj.ID, "task.updated", "TASK-1", "test event")
+	}
+	select {
+	case <-ch:
+	default:
+		t.Fatal("expected buffered event on EventHub subscriber channel")
+	}
+	_, replay, snapReq, unsub2 := svc.Hub.Subscribe(proj.ID, 1)
+	defer unsub2()
+	if !snapReq {
+		t.Fatalf("expected snapshotRequired=true when cursor falls behind buffer, got replay len=%d", len(replay))
+	}
+
+	// Max 1 ACTIVE sprint per project.
+	sp1, err := svc.UpsertSprint(ctx, owner, proj.ID, UpsertSprintInput{Name: "Sprint 1", Status: "ACTIVE", CapacityPoints: 13})
+	if err != nil || sp1.Code != "SPRINT-1" {
+		t.Fatalf("UpsertSprint 1: %v %+v", err, sp1)
+	}
+	if _, err = svc.UpsertSprint(ctx, owner, proj.ID, UpsertSprintInput{Name: "Sprint 2", Status: "ACTIVE", CapacityPoints: 13}); err == nil {
+		t.Fatal("expected conflict when activating a second sprint while SPRINT-1 is ACTIVE")
+	}
+
+	// ERD entity & API contract linked to FR.
+	if _, err = svc.UpsertRequirement(ctx, owner, proj.ID, UpsertRequirementInput{
+		Code: "FR-ORD-001", Title: "Orders", Priority: "P0", GherkinAc: "Given cart When checkout Then order saved",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.UpsertERDEntity(ctx, owner, proj.ID, UpsertERDEntityInput{
+		Code: "ERD-ORDERS", TableName: "orders", RLSEnabled: true,
+		Columns: []ERDColumn{
+			{Name: "id", DataType: "uuid", PrimaryKey: true},
+			{Name: "total_cents", DataType: "bigint"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.UpsertAPIContract(ctx, owner, proj.ID, UpsertAPIContractInput{
+		Code: "API-ORDERS-CREATE", Method: "POST", Path: "/api/orders", Summary: "Create order",
+		FrCodes: []string{"FR-ORD-001"}, ErdCodes: []string{"ERD-ORDERS"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Dependency guard + DoD completion guard + DAG cycle guard.
+	taskA, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{
+		Title: "Order schema", Status: "READY", AcceptanceCriteriaMd: "Migration done",
+		SprintCode: sp1.Code, StoryPoints: 5, FrCodes: []string{"FR-ORD-001"},
+		ErdCodes: []string{"ERD-ORDERS"}, ApiCodes: []string{"API-ORDERS-CREATE"},
+		DodChecklist: []ChecklistItem{{ID: "d1", Label: "Unit test pass", Done: false}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskB, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{
+		Title: "Order API", Status: "READY", AcceptanceCriteriaMd: "Endpoint live",
+		SprintCode: sp1.Code, StoryPoints: 3, DependsOnCodes: []string{taskA.Code},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unmet dependency blocks IN_PROGRESS transition on taskB.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, taskB.Code, TransitionTaskInput{Status: "IN_PROGRESS"}); err == nil {
+		t.Fatal("expected unmet dependency guard to block TASK-2 IN_PROGRESS")
+	}
+
+	// DAG cycle rejected when TASK-1 depends on TASK-2.
+	cycleDeps := []string{taskB.Code}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, taskA.Code, TransitionTaskInput{
+		Status: "READY", DependsOnCodes: cycleDeps, UpdateDependsOn: true,
+	}); err == nil {
+		t.Fatal("expected DAG cycle rejection when TASK-1 depends on TASK-2")
+	}
+
+	// Incomplete DoD blocks DONE on taskA.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, taskA.Code, TransitionTaskInput{
+		Status: "DONE", TouchedFiles: []string{"orders.sql"}, VerificationSummary: "ok",
+	}); err == nil {
+		t.Fatal("expected DoD incomplete error on DONE transition")
+	}
+
+	// Complete DoD -> DONE succeeds and unlocks taskB.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, taskA.Code, TransitionTaskInput{
+		Status: "DONE", TouchedFiles: []string{"orders.sql"}, VerificationSummary: "ok",
+		DodChecklist: []ChecklistItem{{ID: "d1", Label: "Unit test pass", Done: true}}, UpdateDodChecklist: true,
+	}); err != nil {
+		t.Fatalf("expected DONE to succeed with complete DoD: %v", err)
+	}
+
+	// Breaking ERD column removal marks linked DONE taskA as SPEC_UPDATED.
+	if _, err = svc.UpsertERDEntity(ctx, owner, proj.ID, UpsertERDEntityInput{
+		Code: "ERD-ORDERS", TableName: "orders", RLSEnabled: true,
+		Columns: []ERDColumn{{Name: "id", DataType: "uuid", PrimaryKey: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wb, err := svc.GetWorkbench(ctx, owner, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drifted bool
+	for _, tk := range wb.Tasks {
+		if tk.Code == taskA.Code && tk.DriftStatus == "SPEC_UPDATED" {
+			drifted = true
+		}
+	}
+	if !drifted {
+		t.Fatalf("expected breaking ERD change to mark %s SPEC_UPDATED", taskA.Code)
+	}
+	if wb.Metrics.ActiveSprintCode != "SPRINT-1" || wb.Metrics.CompletedPoints != 5 || len(wb.RTM) != 1 || wb.RTM[0].Status != "VERIFIED" {
+		t.Fatalf("unexpected metrics/RTM: metrics=%+v rtm=%+v", wb.Metrics, wb.RTM)
+	}
+}
