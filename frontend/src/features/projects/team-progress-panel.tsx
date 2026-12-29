@@ -10,6 +10,33 @@ import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
 import * as schema from "@/core/api/schemas";
 import type { ProjectWorkbench } from "@/core/api/schemas";
+import {
+  ArtifactApprovalsPanel,
+  AutomationEnginePanel,
+  ColumnConfigPanel,
+  SafeConfigExportPanel,
+} from "./governance-panels";
+
+const policyProfileOptions = [
+  { id: "GENERAL", name: "GENERAL (Tim umum fleksibel)" },
+  {
+    id: "SOLO_STRICT",
+    name: "SOLO_STRICT (Maks 21 SP, 4 ringan / 1 berat, wajib estimasi)",
+  },
+  {
+    id: "STAGED_APPROVAL",
+    name: "STAGED_APPROVAL (Gate persetujuan revisi manusia)",
+  },
+] as const;
+
+function parsePolicyProfile(
+  raw: string,
+): "GENERAL" | "SOLO_STRICT" | "STAGED_APPROVAL" {
+  if (raw === "SOLO_STRICT" || raw === "STAGED_APPROVAL") {
+    return raw;
+  }
+  return "GENERAL";
+}
 
 const memberRoleOptions = [
   { id: "ADMIN", name: "ADMIN (Kelola anggota, ADR, API key)" },
@@ -57,6 +84,9 @@ function ProjectSettingsCard({
       repoUrl: project.repoUrl,
       defaultBranch: project.defaultBranch,
       leaseTtlMinutes: String(project.leaseTtlMinutes),
+      policyProfile: project.policyProfile,
+      batchMaxSp: String(project.batchPolicy.maxSp),
+      batchMaxLight: String(project.batchPolicy.maxLightTasks),
       defaultDodText: project.defaultDodTemplate.join("\n"),
       customLabelsCsv: project.customLabels.join(", "),
     },
@@ -64,6 +94,9 @@ function ProjectSettingsCard({
     onSubmit: ({ value }) => {
       const wip = Number.parseInt(value.wipLimit, 10);
       const lease = Number.parseInt(value.leaseTtlMinutes, 10);
+      const maxSp = Number.parseInt(value.batchMaxSp, 10);
+      const maxLight = Number.parseInt(value.batchMaxLight, 10);
+      const profile = parsePolicyProfile(value.policyProfile);
       return settled(
         update.mutateAsync(
           {
@@ -80,6 +113,21 @@ function ProjectSettingsCard({
                 Number.isFinite(lease) && lease >= 5 && lease <= 240
                   ? lease
                   : 30,
+              policyProfile: profile,
+              batchPolicy: {
+                maxSp:
+                  Number.isFinite(maxSp) && maxSp >= 1 && maxSp <= 200
+                    ? maxSp
+                    : 21,
+                maxLightTasks:
+                  Number.isFinite(maxLight) && maxLight >= 1 && maxLight <= 50
+                    ? maxLight
+                    : 4,
+                maxHeavyTasks: project.batchPolicy.maxHeavyTasks,
+                heavySpThreshold: project.batchPolicy.heavySpThreshold,
+                lightLabels: project.batchPolicy.lightLabels,
+                requireEstimate: profile === "SOLO_STRICT",
+              },
               defaultDodTemplate: parseLines(value.defaultDodText),
               customLabels: parseCsvLabels(value.customLabelsCsv),
             },
@@ -217,6 +265,25 @@ function ProjectSettingsCard({
             <form.AppField name="defaultBranch">
               {(field) => <field.Text label="Branch Git Default" />}
             </form.AppField>
+          </div>
+          <div className="two-col">
+            <form.AppField name="policyProfile">
+              {(field) => (
+                <field.Select
+                  label="Profil Kebijakan Proyek (MK-10)"
+                  placeholder="Pilih profil"
+                  options={policyProfileOptions}
+                />
+              )}
+            </form.AppField>
+            <div className="two-col">
+              <form.AppField name="batchMaxSp">
+                {(field) => <field.Text label="Batas SP/Batch" />}
+              </form.AppField>
+              <form.AppField name="batchMaxLight">
+                {(field) => <field.Text label="Maks Tiket Ringan" />}
+              </form.AppField>
+            </div>
           </div>
           <form.AppField name="defaultDodText">
             {(field) => (
@@ -460,10 +527,22 @@ export function TeamProgressPanel({
       </div>
 
       <ProjectSettingsCard
-        key={`${workbench.project.id}-${workbench.project.wipLimit}-${workbench.project.leaseTtlMinutes}-${workbench.project.figcraftDir}`}
+        key={`${workbench.project.id}-${workbench.project.wipLimit}-${workbench.project.leaseTtlMinutes}-${workbench.project.figcraftDir}-${workbench.project.policyProfile}`}
         workbench={workbench}
         canManage={canManage}
       />
+
+      <ArtifactApprovalsPanel workbench={workbench} canApprove={canManage} />
+
+      <ColumnConfigPanel
+        key={`${workbench.project.id}-cols-${workbench.project.columnConfig.length}`}
+        workbench={workbench}
+        canManage={canManage}
+      />
+
+      <AutomationEnginePanel workbench={workbench} canManage={canManage} />
+
+      <SafeConfigExportPanel workbench={workbench} canManage={canManage} />
 
       <ProgressSnapshotCard projectId={workbench.project.id} />
     </section>

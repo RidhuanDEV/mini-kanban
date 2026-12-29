@@ -9,6 +9,7 @@ export interface NavigationItem {
 
 export const navigation = [
   { path: "/projects", label: "Mini Kanban", access: "session" },
+  { path: "/portfolio", label: "Portfolio", access: "session" },
   { path: "/", label: "Account", access: "session" },
   { path: "/users", label: "Users", access: PERMISSIONS.users },
   { path: "/roles", label: "Roles", access: PERMISSIONS.roles },

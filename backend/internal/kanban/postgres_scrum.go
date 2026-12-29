@@ -218,6 +218,9 @@ func (p *PostgresRepository) UpsertERDEntity(ctx context.Context, projectID stri
 		out.Columns = append([]ERDColumn{}, in.Columns...)
 		out.Indexes = append([]ERDIndex{}, in.Indexes...)
 		out.Relations = append([]ERDRelation{}, in.Relations...)
+		if err := markApprovalStaleTx(ctx, tx, projectID, ApprovalKindERD, out.Code, out.Version); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, '', 'architect', 'erd.upsert', $2, 'UPSERTED', $3)`,
 			projectID, out.Code, out.TableName)
 		return fault.DB(err)

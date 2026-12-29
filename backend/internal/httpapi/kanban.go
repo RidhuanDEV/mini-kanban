@@ -16,33 +16,137 @@ type EmptyInput struct{}
 
 type CreateProjectHTTPInput struct {
 	Body struct {
-		Code                string   `json:"code" minLength:"2" maxLength:"20"`
-		Name                string   `json:"name" minLength:"1" maxLength:"140"`
-		Description         string   `json:"description,omitempty" maxLength:"1000"`
-		WipLimit            int      `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
-		FigcraftDir         string   `json:"figcraftDir,omitempty" maxLength:"300"`
-		RequireFigcraftOnUI *bool    `json:"requireFigcraftOnUi,omitempty"`
-		RepoURL             string   `json:"repoUrl,omitempty" maxLength:"300"`
-		DefaultBranch       string   `json:"defaultBranch,omitempty" maxLength:"80"`
-		DefaultDodTemplate  []string `json:"defaultDodTemplate,omitempty" maxItems:"20"`
-		LeaseTTLMinutes     int      `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
-		CustomLabels        []string `json:"customLabels,omitempty" maxItems:"30"`
+		Code                string              `json:"code" minLength:"2" maxLength:"20"`
+		Name                string              `json:"name" minLength:"1" maxLength:"140"`
+		Description         string              `json:"description,omitempty" maxLength:"1000"`
+		WipLimit            int                 `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
+		FigcraftDir         string              `json:"figcraftDir,omitempty" maxLength:"300"`
+		RequireFigcraftOnUI *bool               `json:"requireFigcraftOnUi,omitempty"`
+		RepoURL             string              `json:"repoUrl,omitempty" maxLength:"300"`
+		DefaultBranch       string              `json:"defaultBranch,omitempty" maxLength:"80"`
+		DefaultDodTemplate  []string            `json:"defaultDodTemplate,omitempty" maxItems:"20"`
+		LeaseTTLMinutes     int                 `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
+		CustomLabels        []string            `json:"customLabels,omitempty" maxItems:"30"`
+		PolicyProfile       string              `json:"policyProfile,omitempty" enum:"GENERAL,SOLO_STRICT,STAGED_APPROVAL"`
+		BatchPolicy         *kanban.BatchPolicy `json:"batchPolicy,omitempty"`
 	}
 }
 
 type UpdateProjectSettingsHTTPInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name                *string   `json:"name,omitempty" minLength:"1" maxLength:"140"`
-		Description         *string   `json:"description,omitempty" maxLength:"1000"`
-		WipLimit            *int      `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
-		FigcraftDir         *string   `json:"figcraftDir,omitempty" maxLength:"300"`
-		RequireFigcraftOnUI *bool     `json:"requireFigcraftOnUi,omitempty"`
-		RepoURL             *string   `json:"repoUrl,omitempty" maxLength:"300"`
-		DefaultBranch       *string   `json:"defaultBranch,omitempty" maxLength:"80"`
-		DefaultDodTemplate  *[]string `json:"defaultDodTemplate,omitempty" maxItems:"20"`
-		LeaseTTLMinutes     *int      `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
-		CustomLabels        *[]string `json:"customLabels,omitempty" maxItems:"30"`
+		Name                *string             `json:"name,omitempty" minLength:"1" maxLength:"140"`
+		Description         *string             `json:"description,omitempty" maxLength:"1000"`
+		WipLimit            *int                `json:"wipLimit,omitempty" minimum:"1" maximum:"50"`
+		FigcraftDir         *string             `json:"figcraftDir,omitempty" maxLength:"300"`
+		RequireFigcraftOnUI *bool               `json:"requireFigcraftOnUi,omitempty"`
+		RepoURL             *string             `json:"repoUrl,omitempty" maxLength:"300"`
+		DefaultBranch       *string             `json:"defaultBranch,omitempty" maxLength:"80"`
+		DefaultDodTemplate  *[]string           `json:"defaultDodTemplate,omitempty" maxItems:"20"`
+		LeaseTTLMinutes     *int                `json:"leaseTtlMinutes,omitempty" minimum:"5" maximum:"240"`
+		CustomLabels        *[]string           `json:"customLabels,omitempty" maxItems:"30"`
+		PolicyProfile       *string             `json:"policyProfile,omitempty" enum:"GENERAL,SOLO_STRICT,STAGED_APPROVAL"`
+		BatchPolicy         *kanban.BatchPolicy `json:"batchPolicy,omitempty"`
+	}
+}
+
+type SetMockupLifecycleHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Code string `path:"code" minLength:"6" maxLength:"20"`
+	Body struct {
+		LifecycleStatus string `json:"lifecycleStatus" enum:"ACTIVE,ARCHIVED"`
+	}
+}
+
+type MigrateMockupsHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		DryRun                 bool              `json:"dryRun,omitempty"`
+		OldFigcraftPath        string            `json:"oldFigcraftPath,omitempty" maxLength:"500"`
+		NewFigcraftPath        string            `json:"newFigcraftPath" minLength:"1" maxLength:"500"`
+		NodeMappings           map[string]string `json:"nodeMappings,omitempty"`
+		ExpectedMockupVersions map[string]int    `json:"expectedMockupVersions,omitempty"`
+		ExpectedTaskVersions   map[string]int    `json:"expectedTaskVersions,omitempty"`
+	}
+}
+
+type ValidateBatchHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		TaskCodes []string `json:"taskCodes" minItems:"1" maxItems:"50"`
+	}
+}
+
+type ApproveArtifactHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		ArtifactKind    string `json:"artifactKind" enum:"DOCUMENT,MOCKUP,ERD"`
+		ArtifactCode    string `json:"artifactCode" minLength:"1" maxLength:"80"`
+		ExpectedVersion int    `json:"expectedVersion,omitempty" minimum:"0"`
+		Note            string `json:"note,omitempty" maxLength:"500"`
+	}
+}
+
+type BulkEditTasksHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		DryRun bool                      `json:"dryRun,omitempty"`
+		Mode   string                    `json:"mode,omitempty" enum:"ATOMIC,PARTIAL"`
+		Items  []kanban.BulkTaskEditItem `json:"items" minItems:"1" maxItems:"100"`
+	}
+}
+
+type ImportProjectConfigHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body kanban.ProjectConfigSnapshot
+}
+
+type PortfolioHTTPInput struct {
+	Q      string `query:"q" maxLength:"120"`
+	Status string `query:"status" maxLength:"24"`
+}
+
+type UpdateColumnsHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Columns       []kanban.ColumnConfigItem `json:"columns" minItems:"1" maxItems:"10"`
+		StatusMapping map[string]string         `json:"statusMapping,omitempty"`
+	}
+}
+
+type ListTasksPagedHTTPInput struct {
+	ID     string `path:"id" format:"uuid"`
+	Status string `query:"status" maxLength:"24"`
+	Q      string `query:"q" maxLength:"120"`
+	Limit  int    `query:"limit" minimum:"0" maximum:"200"`
+	Offset int    `query:"offset" minimum:"0"`
+}
+
+type UpsertAutomationRuleHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		ID           string                     `json:"id,omitempty" maxLength:"64"`
+		Name         string                     `json:"name" minLength:"1" maxLength:"120"`
+		Enabled      bool                       `json:"enabled"`
+		TriggerEvent string                     `json:"triggerEvent" enum:"TASK_MOVED,TASK_CREATED,TASK_BLOCKED,LABEL_ADDED"`
+		Condition    kanban.AutomationCondition `json:"condition,omitempty"`
+		Action       kanban.AutomationAction    `json:"action"`
+	}
+}
+
+type DeleteAutomationRuleHTTPInput struct {
+	ID     string `path:"id" format:"uuid"`
+	RuleID string `path:"ruleId" format:"uuid"`
+}
+
+type SimulateAutomationHTTPInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		TriggerEvent string `json:"triggerEvent" enum:"TASK_MOVED,TASK_CREATED,TASK_BLOCKED,LABEL_ADDED"`
+		TaskCode     string `json:"taskCode,omitempty" maxLength:"32"`
+		TargetStatus string `json:"targetStatus,omitempty" maxLength:"24"`
+		AddedLabel   string `json:"addedLabel,omitempty" maxLength:"40"`
+		RecordLog    bool   `json:"recordLog,omitempty"`
 	}
 }
 
@@ -287,6 +391,11 @@ type MCPHTTPOutput struct {
 }
 
 func (s *Server) mountKanban() {
+	register[PortfolioHTTPInput, kanban.PortfolioSummary](s, "portfolio.get", func(ctx context.Context, input *PortfolioHTTPInput, actor *Actor) (Success[kanban.PortfolioSummary], error) {
+		res, err := s.Kanban.GetPortfolio(ctx, actor.ID, input.Q, input.Status)
+		return ok(res), err
+	})
+
 	register[EmptyInput, []kanban.Project](s, "project.list", func(ctx context.Context, _ *EmptyInput, actor *Actor) (Success[[]kanban.Project], error) {
 		items, err := s.Kanban.ListProjects(ctx, actor.ID)
 		return ok(items), err
@@ -299,7 +408,7 @@ func (s *Server) mountKanban() {
 			FigcraftDir: b.FigcraftDir, RequireFigcraftOnUI: b.RequireFigcraftOnUI,
 			RepoURL: b.RepoURL, DefaultBranch: b.DefaultBranch,
 			DefaultDodTemplate: b.DefaultDodTemplate, LeaseTTLMinutes: b.LeaseTTLMinutes,
-			CustomLabels: b.CustomLabels,
+			CustomLabels: b.CustomLabels, PolicyProfile: b.PolicyProfile, BatchPolicy: b.BatchPolicy,
 		})
 		return ok(created), err
 	})
@@ -347,8 +456,70 @@ func (s *Server) mountKanban() {
 			in.CustomLabels = *b.CustomLabels
 			in.UpdateCustomLabels = true
 		}
+		if b.PolicyProfile != nil {
+			in.PolicyProfile = *b.PolicyProfile
+			in.UpdatePolicyProfile = true
+		}
+		if b.BatchPolicy != nil {
+			in.BatchPolicy = b.BatchPolicy
+			in.UpdateBatchPolicy = true
+		}
 		updated, err := s.Kanban.UpdateProjectSettings(ctx, actor.ID, input.ID, in)
 		return ok(updated), err
+	})
+
+	register[UpdateColumnsHTTPInput, kanban.ColumnConfigUpdateResult](s, "project.updateColumns", func(ctx context.Context, input *UpdateColumnsHTTPInput, actor *Actor) (Success[kanban.ColumnConfigUpdateResult], error) {
+		res, err := s.Kanban.UpdateColumnConfig(ctx, actor.ID, input.ID, kanban.UpdateColumnConfigInput{
+			Columns:       input.Body.Columns,
+			StatusMapping: input.Body.StatusMapping,
+			ActorLabel:    actor.Email,
+		})
+		return ok(res), err
+	})
+
+	register[ListTasksPagedHTTPInput, kanban.PagedTasksResult](s, "task.listPaged", func(ctx context.Context, input *ListTasksPagedHTTPInput, actor *Actor) (Success[kanban.PagedTasksResult], error) {
+		res, err := s.Kanban.ListTasksPaged(ctx, actor.ID, input.ID, kanban.ListTasksPagedInput{
+			Status: input.Status,
+			Query:  input.Q,
+			Limit:  input.Limit,
+			Offset: input.Offset,
+		})
+		return ok(res), err
+	})
+
+	register[IDInput, kanban.AutomationOverview](s, "automation.list", func(ctx context.Context, input *IDInput, actor *Actor) (Success[kanban.AutomationOverview], error) {
+		res, err := s.Kanban.ListAutomations(ctx, actor.ID, input.ID)
+		return ok(res), err
+	})
+
+	register[UpsertAutomationRuleHTTPInput, kanban.AutomationRule](s, "automation.upsert", func(ctx context.Context, input *UpsertAutomationRuleHTTPInput, actor *Actor) (Success[kanban.AutomationRule], error) {
+		b := input.Body
+		res, err := s.Kanban.UpsertAutomationRule(ctx, actor.ID, input.ID, kanban.UpsertAutomationRuleInput{
+			ID:           b.ID,
+			Name:         b.Name,
+			Enabled:      b.Enabled,
+			TriggerEvent: b.TriggerEvent,
+			Condition:    b.Condition,
+			Action:       b.Action,
+			ActorLabel:   actor.Email,
+		})
+		return ok(res), err
+	})
+
+	register[DeleteAutomationRuleHTTPInput, Empty](s, "automation.delete", func(ctx context.Context, input *DeleteAutomationRuleHTTPInput, actor *Actor) (Success[Empty], error) {
+		return ok(Empty{}), s.Kanban.DeleteAutomationRule(ctx, actor.ID, input.ID, input.RuleID)
+	})
+
+	register[SimulateAutomationHTTPInput, kanban.AutomationSimulationResult](s, "automation.simulate", func(ctx context.Context, input *SimulateAutomationHTTPInput, actor *Actor) (Success[kanban.AutomationSimulationResult], error) {
+		b := input.Body
+		res, err := s.Kanban.SimulateAutomation(ctx, actor.ID, input.ID, kanban.SimulateAutomationInput{
+			TriggerEvent: b.TriggerEvent,
+			TaskCode:     b.TaskCode,
+			TargetStatus: b.TargetStatus,
+			AddedLabel:   b.AddedLabel,
+			RecordLog:    b.RecordLog,
+		})
+		return ok(res), err
 	})
 
 	register[IDInput, kanban.ProjectWorkbench](s, "project.overview", func(ctx context.Context, input *IDInput, actor *Actor) (Success[kanban.ProjectWorkbench], error) {
@@ -367,6 +538,63 @@ func (s *Server) mountKanban() {
 
 	register[IDInput, kanban.ProgressMarkdownResult](s, "project.progressMd", func(ctx context.Context, input *IDInput, actor *Actor) (Success[kanban.ProgressMarkdownResult], error) {
 		res, err := s.Kanban.ExportProgressMarkdown(ctx, actor.ID, input.ID)
+		return ok(res), err
+	})
+
+	register[IDInput, kanban.ProjectConfigSnapshot](s, "project.exportConfig", func(ctx context.Context, input *IDInput, actor *Actor) (Success[kanban.ProjectConfigSnapshot], error) {
+		res, err := s.Kanban.ExportProjectConfig(ctx, actor.ID, input.ID)
+		return ok(res), err
+	})
+
+	register[ImportProjectConfigHTTPInput, kanban.Project](s, "project.importConfig", func(ctx context.Context, input *ImportProjectConfigHTTPInput, actor *Actor) (Success[kanban.Project], error) {
+		res, err := s.Kanban.ImportProjectConfig(ctx, actor.ID, input.ID, input.Body, actor.Email)
+		return ok(res), err
+	})
+
+	register[ValidateBatchHTTPInput, kanban.BatchValidationResult](s, "scrum.validateBatch", func(ctx context.Context, input *ValidateBatchHTTPInput, actor *Actor) (Success[kanban.BatchValidationResult], error) {
+		res, err := s.Kanban.ValidateBatchPlan(ctx, actor.ID, input.ID, input.Body.TaskCodes)
+		return ok(res), err
+	})
+
+	register[SetMockupLifecycleHTTPInput, kanban.MockupArtifact](s, "spec.setMockupLifecycle", func(ctx context.Context, input *SetMockupLifecycleHTTPInput, actor *Actor) (Success[kanban.MockupArtifact], error) {
+		res, err := s.Kanban.SetMockupLifecycle(ctx, actor.ID, input.ID, input.Code, input.Body.LifecycleStatus)
+		return ok(res), err
+	})
+
+	register[MigrateMockupsHTTPInput, kanban.DesignMigrationResult](s, "spec.migrateMockups", func(ctx context.Context, input *MigrateMockupsHTTPInput, actor *Actor) (Success[kanban.DesignMigrationResult], error) {
+		b := input.Body
+		res, err := s.Kanban.MigrateDesignLinks(ctx, actor.ID, input.ID, kanban.MigrateDesignLinksInput{
+			DryRun:                 b.DryRun,
+			OldFigcraftPath:        b.OldFigcraftPath,
+			NewFigcraftPath:        b.NewFigcraftPath,
+			NodeMappings:           b.NodeMappings,
+			ExpectedMockupVersions: b.ExpectedMockupVersions,
+			ExpectedTaskVersions:   b.ExpectedTaskVersions,
+			ActorLabel:             actor.Email,
+		})
+		return ok(res), err
+	})
+
+	register[ApproveArtifactHTTPInput, kanban.ArtifactApproval](s, "spec.approveArtifact", func(ctx context.Context, input *ApproveArtifactHTTPInput, actor *Actor) (Success[kanban.ArtifactApproval], error) {
+		b := input.Body
+		res, err := s.Kanban.ApproveArtifact(ctx, actor.ID, input.ID, kanban.ApproveArtifactInput{
+			ArtifactKind:    b.ArtifactKind,
+			ArtifactCode:    b.ArtifactCode,
+			ExpectedVersion: b.ExpectedVersion,
+			Note:            b.Note,
+			ApproverLabel:   actor.Email,
+		})
+		return ok(res), err
+	})
+
+	register[BulkEditTasksHTTPInput, kanban.BulkEditResult](s, "task.bulkEdit", func(ctx context.Context, input *BulkEditTasksHTTPInput, actor *Actor) (Success[kanban.BulkEditResult], error) {
+		b := input.Body
+		res, err := s.Kanban.BulkEditTasks(ctx, actor.ID, input.ID, kanban.BulkEditTasksInput{
+			DryRun:     b.DryRun,
+			Mode:       b.Mode,
+			Items:      b.Items,
+			ActorLabel: actor.Email,
+		})
 		return ok(res), err
 	})
 

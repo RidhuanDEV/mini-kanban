@@ -12,6 +12,7 @@ import type {
   Sprint,
   SprintMetrics,
 } from "@/core/api/schemas";
+import { BatchValidatorPanel, DependencyDagPanel } from "./governance-panels";
 
 const priorityOptions = [
   { id: "P0", name: "P0 (Must-Have)" },
@@ -637,6 +638,10 @@ export function ScrumMetricsPanel({
           </div>
         )}
       </div>
+
+      <BatchValidatorPanel workbench={workbench} />
+
+      <DependencyDagPanel workbench={workbench} />
 
       {epicOpen && (
         <CreateEpicDialog

@@ -134,9 +134,12 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 				"defaultDodTemplate":  wb.Project.DefaultDodTemplate,
 				"leaseTtlMinutes":     wb.Project.LeaseTTLMinutes,
 				"customLabels":        wb.Project.CustomLabels,
+				"policyProfile":       wb.Project.PolicyProfile,
+				"batchPolicy":         wb.Project.BatchPolicy,
 			},
 			"members":          membersSummary,
 			"activeAdrsOnly":   activeADRs,
+			"approvals":        wb.Approvals,
 			"documentIndex":    len(wb.Documents),
 			"requirementCount": len(wb.Requirements),
 			"mockupCount":      len(wb.Mockups),
@@ -820,17 +823,19 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
 		}
 		var args struct {
-			Name                *string   `json:"name"`
-			Description         *string   `json:"description"`
-			WipLimit            *int      `json:"wipLimit"`
-			FigcraftDir         *string   `json:"figcraftDir"`
-			RequireFigcraftOnUI *bool     `json:"requireFigcraftOnUi"`
-			RepoURL             *string   `json:"repoUrl"`
-			DefaultBranch       *string   `json:"defaultBranch"`
-			DefaultDodTemplate  *[]string `json:"defaultDodTemplate"`
-			LeaseTTLMinutes     *int      `json:"leaseTtlMinutes"`
-			CustomLabels        *[]string `json:"customLabels"`
-			IdempotencyKey      string    `json:"idempotencyKey"`
+			Name                *string      `json:"name"`
+			Description         *string      `json:"description"`
+			WipLimit            *int         `json:"wipLimit"`
+			FigcraftDir         *string      `json:"figcraftDir"`
+			RequireFigcraftOnUI *bool        `json:"requireFigcraftOnUi"`
+			RepoURL             *string      `json:"repoUrl"`
+			DefaultBranch       *string      `json:"defaultBranch"`
+			DefaultDodTemplate  *[]string    `json:"defaultDodTemplate"`
+			LeaseTTLMinutes     *int         `json:"leaseTtlMinutes"`
+			CustomLabels        *[]string    `json:"customLabels"`
+			PolicyProfile       *string      `json:"policyProfile"`
+			BatchPolicy         *BatchPolicy `json:"batchPolicy"`
+			IdempotencyKey      string       `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
 			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
@@ -876,11 +881,206 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			in.CustomLabels = *args.CustomLabels
 			in.UpdateCustomLabels = true
 		}
+		if args.PolicyProfile != nil {
+			in.PolicyProfile = *args.PolicyProfile
+			in.UpdatePolicyProfile = true
+		}
+		if args.BatchPolicy != nil {
+			in.BatchPolicy = args.BatchPolicy
+			in.UpdateBatchPolicy = true
+		}
 		updated, err := s.updateProjectSettingsForProject(ctx, key.ProjectID, in)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
 		}
 		return map[string]any{"status": "UPDATED", "project": updated}, nil
+
+	case "migrate_design_links":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			DryRun                 bool              `json:"dryRun"`
+			OldFigcraftPath        string            `json:"oldFigcraftPath"`
+			NewFigcraftPath        string            `json:"newFigcraftPath"`
+			NodeMappings           map[string]string `json:"nodeMappings"`
+			ExpectedMockupVersions map[string]int    `json:"expectedMockupVersions"`
+			ExpectedTaskVersions   map[string]int    `json:"expectedTaskVersions"`
+			IdempotencyKey         string            `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		res, err := s.migrateDesignLinksForProject(ctx, key.ProjectID, MigrateDesignLinksInput{
+			DryRun:                 args.DryRun,
+			OldFigcraftPath:        args.OldFigcraftPath,
+			NewFigcraftPath:        args.NewFigcraftPath,
+			NodeMappings:           args.NodeMappings,
+			ExpectedMockupVersions: args.ExpectedMockupVersions,
+			ExpectedTaskVersions:   args.ExpectedTaskVersions,
+			ActorLabel:             key.Name,
+			APIKeyPrefix:           key.KeyPrefix,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return res, nil
+
+	case "validate_batch_plan":
+		if !hasScope(ScopeReadTasks) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires read:tasks"}
+		}
+		var args struct {
+			TaskCodes []string `json:"taskCodes"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid taskCodes arguments"}
+		}
+		res, err := s.validateBatchPlanForProject(ctx, key.ProjectID, args.TaskCodes)
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return res, nil
+
+	case "bulk_edit_tasks":
+		if !hasScope(ScopeAgentImplement) && !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement or agent:architect"}
+		}
+		var args struct {
+			DryRun         bool               `json:"dryRun"`
+			Mode           string             `json:"mode"`
+			Items          []BulkTaskEditItem `json:"items"`
+			IdempotencyKey string             `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		res, err := s.bulkEditTasksForProject(ctx, key.ProjectID, BulkEditTasksInput{
+			DryRun:       args.DryRun,
+			Mode:         args.Mode,
+			Items:        args.Items,
+			ActorLabel:   key.Name,
+			APIKeyPrefix: key.KeyPrefix,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return res, nil
+
+	case "export_project_config":
+		if !hasScope(ScopeReadSpecs) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires read:specs"}
+		}
+		var args struct{}
+		if err := strictDecode(rawArgs, &args); err != nil {
+			return nil, &JSONRPCError{Code: -32602, Message: "export_project_config accepts no arguments"}
+		}
+		snap, err := s.exportProjectConfigForProject(ctx, key.ProjectID)
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return snap, nil
+
+	case "update_column_config":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			Columns        []ColumnConfigItem `json:"columns"`
+			StatusMapping  map[string]string  `json:"statusMapping"`
+			IdempotencyKey string             `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid arguments or missing idempotencyKey"}
+		}
+		res, err := s.updateColumnConfigForProject(ctx, key.ProjectID, UpdateColumnConfigInput{
+			Columns:       args.Columns,
+			StatusMapping: args.StatusMapping,
+			ActorLabel:    key.Name,
+			APIKeyPrefix:  key.KeyPrefix,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+		}
+		return res, nil
+
+	case "manage_automation_rules":
+		if !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:architect"}
+		}
+		var args struct {
+			Action         string              `json:"action"`
+			RuleID         string              `json:"ruleId"`
+			Name           string              `json:"name"`
+			Enabled        *bool               `json:"enabled"`
+			TriggerEvent   string              `json:"triggerEvent"`
+			Condition      AutomationCondition `json:"condition"`
+			RuleAction     AutomationAction    `json:"ruleAction"`
+			TaskCode       string              `json:"taskCode"`
+			TargetStatus   string              `json:"targetStatus"`
+			AddedLabel     string              `json:"addedLabel"`
+			RecordLog      bool                `json:"recordLog"`
+			IdempotencyKey string              `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid manage_automation_rules arguments"}
+		}
+		switch strings.ToUpper(strings.TrimSpace(args.Action)) {
+		case "LIST":
+			ov, err := s.Repo.ListAutomations(ctx, key.ProjectID)
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return ov, nil
+		case "UPSERT":
+			if strings.TrimSpace(args.IdempotencyKey) == "" {
+				return nil, &JSONRPCError{Code: -32602, Message: "idempotencyKey is required for UPSERT"}
+			}
+			en := true
+			if args.Enabled != nil {
+				en = *args.Enabled
+			}
+			rule, err := s.upsertAutomationRuleForProject(ctx, key.ProjectID, UpsertAutomationRuleInput{
+				ID:           args.RuleID,
+				Name:         args.Name,
+				Enabled:      en,
+				TriggerEvent: args.TriggerEvent,
+				Condition:    args.Condition,
+				Action:       args.RuleAction,
+				ActorLabel:   key.Name,
+				APIKeyPrefix: key.KeyPrefix,
+			})
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return rule, nil
+		case "DELETE":
+			if strings.TrimSpace(args.RuleID) == "" {
+				return nil, &JSONRPCError{Code: -32602, Message: "ruleId is required for DELETE"}
+			}
+			if err := s.Repo.DeleteAutomationRule(ctx, key.ProjectID, args.RuleID); err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return map[string]any{"status": "DELETED", "ruleId": args.RuleID}, nil
+		case "SIMULATE":
+			wb, err := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			sim, err := s.simulateAutomationForWorkbench(ctx, wb, SimulateAutomationInput{
+				TriggerEvent: args.TriggerEvent,
+				TaskCode:     args.TaskCode,
+				TargetStatus: args.TargetStatus,
+				AddedLabel:   args.AddedLabel,
+				RecordLog:    args.RecordLog,
+			})
+			if err != nil {
+				return nil, &JSONRPCError{Code: -32000, Message: err.Error()}
+			}
+			return sim, nil
+		default:
+			return nil, &JSONRPCError{Code: -32602, Message: "action must be LIST, UPSERT, DELETE, or SIMULATE"}
+		}
 
 	default:
 		return nil, &JSONRPCError{Code: -32601, Message: "Unknown MCP tool: " + name}
@@ -1261,9 +1461,108 @@ func mcpToolDefinitions() []map[string]any {
 					"defaultDodTemplate":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"leaseTtlMinutes":     map[string]any{"type": "integer"},
 					"customLabels":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"policyProfile":       map[string]any{"type": "string", "enum": []string{"GENERAL", "SOLO_STRICT", "STAGED_APPROVAL"}},
+					"batchPolicy":         map[string]any{"type": "object"},
 					"idempotencyKey":      map[string]any{"type": "string"},
 				},
 				"required":             []string{"idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "migrate_design_links",
+			"description": "Preview (dryRun=true) or atomically migrate ACTIVE FigCraft mockup paths and node IDs. Any missing node mapping or mockup/task version conflict aborts the entire migration with zero partial updates.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"dryRun":                 map[string]any{"type": "boolean"},
+					"oldFigcraftPath":        map[string]any{"type": "string"},
+					"newFigcraftPath":        map[string]any{"type": "string"},
+					"nodeMappings":           map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					"expectedMockupVersions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}},
+					"expectedTaskVersions":   map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}},
+					"idempotencyKey":         map[string]any{"type": "string"},
+				},
+				"required":             []string{"newFigcraftPath", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "validate_batch_plan",
+			"description": "Validate a planned batch of task codes against the project's policyProfile (GENERAL, SOLO_STRICT, STAGED_APPROVAL) and batchPolicy (maxSp, maxLightTasks, heavy mixing, unestimated 0 SP guard).",
+			"annotations": map[string]any{"readOnlyHint": true},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"taskCodes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 50},
+				},
+				"required":             []string{"taskCodes"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "bulk_edit_tasks",
+			"description": "Preview (dryRun=true) or apply bulk metadata updates (priority, sprintCode, epicCode, assigneeLabel, storyPoints, labels) in ATOMIC (all-or-nothing) or PARTIAL mode with per-card expectedVersion checks.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"dryRun":         map[string]any{"type": "boolean"},
+					"mode":           map[string]any{"type": "string", "enum": []string{"ATOMIC", "PARTIAL"}},
+					"items":          map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "minItems": 1, "maxItems": 100},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"items", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "export_project_config",
+			"description": "Export a strictly secret-free, local-path-free JSON configuration snapshot for the bound project (omits API keys, tokens, emails, and machine-local figcraftDir).",
+			"annotations": map[string]any{"readOnlyHint": true},
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "update_column_config",
+			"description": "Configure custom Kanban column labels and enablement for the bound project. Disabling a column that contains cards requires an enabled statusMapping target and preserves flow metrics history.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"columns":        map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"statusMapping":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"columns", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "manage_automation_rules",
+			"description": "List, upsert, delete, or simulate project automation rules with loop breaker and human-decision gate protection (ADR acceptance, artifact approvals, and DONE/IN_REVIEW bypasses cannot be automated).",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":         map[string]any{"type": "string", "enum": []string{"LIST", "UPSERT", "DELETE", "SIMULATE"}},
+					"ruleId":         map[string]any{"type": "string"},
+					"name":           map[string]any{"type": "string"},
+					"enabled":        map[string]any{"type": "boolean"},
+					"triggerEvent":   map[string]any{"type": "string", "enum": []string{"TASK_MOVED", "TASK_CREATED", "TASK_BLOCKED", "LABEL_ADDED"}},
+					"condition":      map[string]any{"type": "object"},
+					"ruleAction":     map[string]any{"type": "object"},
+					"taskCode":       map[string]any{"type": "string"},
+					"targetStatus":   map[string]any{"type": "string"},
+					"addedLabel":     map[string]any{"type": "string"},
+					"recordLog":      map[string]any{"type": "boolean"},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"action"},
 				"additionalProperties": false,
 			},
 		},

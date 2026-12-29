@@ -44,25 +44,28 @@ var AllowedScopes = map[string]struct{}{
 }
 
 type Project struct {
-	ID                  string    `json:"id"`
-	OwnerUserID         string    `json:"ownerUserId"`
-	Code                string    `json:"code"`
-	Name                string    `json:"name"`
-	Description         string    `json:"description"`
-	WipLimit            int       `json:"wipLimit"`
-	FigcraftDir         string    `json:"figcraftDir"`
-	RequireFigcraftOnUI bool      `json:"requireFigcraftOnUi"`
-	RepoURL             string    `json:"repoUrl"`
-	DefaultBranch       string    `json:"defaultBranch"`
-	DefaultDodTemplate  []string  `json:"defaultDodTemplate"`
-	LeaseTTLMinutes     int       `json:"leaseTtlMinutes"`
-	CustomLabels        []string  `json:"customLabels"`
-	OrderVersion        int64     `json:"orderVersion"`
-	TaskCount           int       `json:"taskCount"`
-	ActiveADRs          int       `json:"activeAdrs"`
-	DriftCount          int       `json:"driftCount"`
-	CreatedAt           time.Time `json:"createdAt"`
-	UpdatedAt           time.Time `json:"updatedAt"`
+	ID                  string             `json:"id"`
+	OwnerUserID         string             `json:"ownerUserId"`
+	Code                string             `json:"code"`
+	Name                string             `json:"name"`
+	Description         string             `json:"description"`
+	WipLimit            int                `json:"wipLimit"`
+	FigcraftDir         string             `json:"figcraftDir"`
+	RequireFigcraftOnUI bool               `json:"requireFigcraftOnUi"`
+	RepoURL             string             `json:"repoUrl"`
+	DefaultBranch       string             `json:"defaultBranch"`
+	DefaultDodTemplate  []string           `json:"defaultDodTemplate"`
+	LeaseTTLMinutes     int                `json:"leaseTtlMinutes"`
+	CustomLabels        []string           `json:"customLabels"`
+	PolicyProfile       string             `json:"policyProfile"`
+	BatchPolicy         BatchPolicy        `json:"batchPolicy"`
+	ColumnConfig        []ColumnConfigItem `json:"columnConfig"`
+	OrderVersion        int64              `json:"orderVersion"`
+	TaskCount           int                `json:"taskCount"`
+	ActiveADRs          int                `json:"activeAdrs"`
+	DriftCount          int                `json:"driftCount"`
+	CreatedAt           time.Time          `json:"createdAt"`
+	UpdatedAt           time.Time          `json:"updatedAt"`
 }
 
 type SpecDocument struct {
@@ -117,6 +120,7 @@ type MockupArtifact struct {
 	Code            string            `json:"code"`
 	Title           string            `json:"title"`
 	AssetKind       string            `json:"assetKind"`
+	LifecycleStatus string            `json:"lifecycleStatus"`
 	FigcraftPath    string            `json:"figcraftPath"`
 	FigcraftPage    string            `json:"figcraftPage"`
 	FigcraftNodeID  string            `json:"figcraftNodeId"`
@@ -198,23 +202,24 @@ type AgentAuditEntry struct {
 }
 
 type ProjectWorkbench struct {
-	Project      Project           `json:"project"`
-	ViewerRole   string            `json:"viewerRole"`
-	Members      []ProjectMember   `json:"members"`
-	Documents    []SpecDocument    `json:"documents"`
-	Requirements []RequirementNode `json:"requirements"`
-	ADRs         []ADR             `json:"adrs"`
-	Mockups      []MockupArtifact  `json:"mockups"`
-	Epics        []Epic            `json:"epics"`
-	Sprints      []Sprint          `json:"sprints"`
-	ERDEntities  []ERDEntity       `json:"erdEntities"`
-	APIContracts []APIContract     `json:"apiContracts"`
-	Tasks        []Task            `json:"tasks"`
-	Metrics      SprintMetrics     `json:"metrics"`
-	RTM          []RTMRow          `json:"rtm"`
-	StatusEvents []TaskStatusEvent `json:"statusEvents"`
-	APIKeys      []APIKeyView      `json:"apiKeys"`
-	AuditLogs    []AgentAuditEntry `json:"auditLogs"`
+	Project      Project            `json:"project"`
+	ViewerRole   string             `json:"viewerRole"`
+	Members      []ProjectMember    `json:"members"`
+	Documents    []SpecDocument     `json:"documents"`
+	Requirements []RequirementNode  `json:"requirements"`
+	ADRs         []ADR              `json:"adrs"`
+	Mockups      []MockupArtifact   `json:"mockups"`
+	Approvals    []ArtifactApproval `json:"approvals"`
+	Epics        []Epic             `json:"epics"`
+	Sprints      []Sprint           `json:"sprints"`
+	ERDEntities  []ERDEntity        `json:"erdEntities"`
+	APIContracts []APIContract      `json:"apiContracts"`
+	Tasks        []Task             `json:"tasks"`
+	Metrics      SprintMetrics      `json:"metrics"`
+	RTM          []RTMRow           `json:"rtm"`
+	StatusEvents []TaskStatusEvent  `json:"statusEvents"`
+	APIKeys      []APIKeyView       `json:"apiKeys"`
+	AuditLogs    []AgentAuditEntry  `json:"auditLogs"`
 }
 
 type TaskPlacement struct {
@@ -305,6 +310,8 @@ type CreateProjectInput struct {
 	DefaultDodTemplate  []string
 	LeaseTTLMinutes     int
 	CustomLabels        []string
+	PolicyProfile       string
+	BatchPolicy         *BatchPolicy
 }
 
 type UpdateProjectSettingsInput struct {
@@ -328,6 +335,10 @@ type UpdateProjectSettingsInput struct {
 	UpdateLeaseTTLMinutes     bool
 	CustomLabels              []string
 	UpdateCustomLabels        bool
+	PolicyProfile             string
+	UpdatePolicyProfile       bool
+	BatchPolicy               *BatchPolicy
+	UpdateBatchPolicy         bool
 	ActorLabel                string
 	APIKeyPrefix              string
 }
@@ -534,4 +545,13 @@ type Repository interface {
 	UpsertSprint(ctx context.Context, projectID string, in UpsertSprintInput) (Sprint, error)
 	UpsertERDEntity(ctx context.Context, projectID string, in UpsertERDEntityInput) (ERDEntity, error)
 	UpsertAPIContract(ctx context.Context, projectID string, in UpsertAPIContractInput) (APIContract, error)
+	SetMockupLifecycle(ctx context.Context, projectID string, code string, lifecycleStatus string) (MockupArtifact, error)
+	MigrateDesignLinks(ctx context.Context, projectID string, in MigrateDesignLinksInput) (DesignMigrationResult, error)
+	ApproveArtifact(ctx context.Context, projectID string, in ApproveArtifactInput) (ArtifactApproval, error)
+	BulkEditTasks(ctx context.Context, projectID string, in BulkEditTasksInput) (BulkEditResult, error)
+	UpdateColumnConfig(ctx context.Context, projectID string, in UpdateColumnConfigInput) (ColumnConfigUpdateResult, error)
+	ListAutomations(ctx context.Context, projectID string) (AutomationOverview, error)
+	UpsertAutomationRule(ctx context.Context, projectID string, in UpsertAutomationRuleInput) (AutomationRule, error)
+	DeleteAutomationRule(ctx context.Context, projectID string, ruleID string) error
+	RecordAutomationRun(ctx context.Context, projectID string, run AutomationRun) error
 }

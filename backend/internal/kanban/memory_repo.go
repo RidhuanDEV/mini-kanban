@@ -28,36 +28,40 @@ type memUser struct {
 }
 
 type projectState struct {
-	project       Project
-	nextTaskSeq   int
-	nextAdrSeq    int
-	nextEpicSeq   int
-	nextSprintSeq int
-	members       map[string]ProjectMember
-	syncedCommits map[string]struct{}
-	docs          map[string]SpecDocument
-	reqs          map[string]RequirementNode
-	adrs          map[string]ADR
-	mockups       map[string]MockupArtifact
-	epics         map[string]Epic
-	sprints       map[string]Sprint
-	erdEntities   map[string]ERDEntity
-	apiContracts  map[string]APIContract
-	tasks         map[string]Task
-	comments      map[string][]TaskComment
-	statusEvents  []TaskStatusEvent
-	idempotency   map[string]memIdempotencyRecord
-	impactByIdem  map[string]ADRAcceptOutcome
-	audits        []AgentAuditEntry
+	project         Project
+	nextTaskSeq     int
+	nextAdrSeq      int
+	nextEpicSeq     int
+	nextSprintSeq   int
+	members         map[string]ProjectMember
+	syncedCommits   map[string]struct{}
+	docs            map[string]SpecDocument
+	reqs            map[string]RequirementNode
+	adrs            map[string]ADR
+	mockups         map[string]MockupArtifact
+	approvals       map[string]ArtifactApproval
+	epics           map[string]Epic
+	sprints         map[string]Sprint
+	erdEntities     map[string]ERDEntity
+	apiContracts    map[string]APIContract
+	tasks           map[string]Task
+	comments        map[string][]TaskComment
+	statusEvents    []TaskStatusEvent
+	automationRules map[string]AutomationRule
+	automationRuns  []AutomationRun
+	idempotency     map[string]memIdempotencyRecord
+	impactByIdem    map[string]ADRAcceptOutcome
+	audits          []AgentAuditEntry
 }
 
 type MemoryRepository struct {
-	mu             sync.Mutex
-	projects       map[string]*projectState
-	apiKeys        map[string]StoredAPIKey
-	usersByEmail   map[string]memUser
-	auditSeq       int64
-	statusEventSeq int64
+	mu               sync.Mutex
+	projects         map[string]*projectState
+	apiKeys          map[string]StoredAPIKey
+	usersByEmail     map[string]memUser
+	auditSeq         int64
+	statusEventSeq   int64
+	automationRunSeq int64
 }
 
 func NewMemoryRepository() *MemoryRepository {
@@ -113,6 +117,14 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 	if labels == nil {
 		labels = []string{}
 	}
+	policyProfile := in.PolicyProfile
+	if policyProfile == "" {
+		policyProfile = PolicyProfileGeneral
+	}
+	bp := DefaultBatchPolicy()
+	if in.BatchPolicy != nil {
+		bp = *in.BatchPolicy
+	}
 	p := Project{
 		ID:                  id,
 		OwnerUserID:         ownerUserID,
@@ -127,6 +139,9 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		DefaultDodTemplate:  dodTpl,
 		LeaseTTLMinutes:     in.LeaseTTLMinutes,
 		CustomLabels:        labels,
+		PolicyProfile:       policyProfile,
+		BatchPolicy:         bp,
+		ColumnConfig:        DefaultColumnConfig(),
 		OrderVersion:        1,
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -179,19 +194,22 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 				UpdatedAt:      now,
 			},
 		},
-		reqs:         map[string]RequirementNode{},
-		adrs:         map[string]ADR{},
-		mockups:      map[string]MockupArtifact{},
-		epics:        map[string]Epic{},
-		sprints:      map[string]Sprint{},
-		erdEntities:  map[string]ERDEntity{},
-		apiContracts: map[string]APIContract{},
-		tasks:        map[string]Task{},
-		comments:     map[string][]TaskComment{},
-		statusEvents: []TaskStatusEvent{},
-		idempotency:  map[string]memIdempotencyRecord{},
-		impactByIdem: map[string]ADRAcceptOutcome{},
-		audits:       []AgentAuditEntry{},
+		reqs:            map[string]RequirementNode{},
+		adrs:            map[string]ADR{},
+		mockups:         map[string]MockupArtifact{},
+		approvals:       map[string]ArtifactApproval{},
+		epics:           map[string]Epic{},
+		sprints:         map[string]Sprint{},
+		erdEntities:     map[string]ERDEntity{},
+		apiContracts:    map[string]APIContract{},
+		tasks:           map[string]Task{},
+		comments:        map[string][]TaskComment{},
+		statusEvents:    []TaskStatusEvent{},
+		automationRules: map[string]AutomationRule{},
+		automationRuns:  []AutomationRun{},
+		idempotency:     map[string]memIdempotencyRecord{},
+		impactByIdem:    map[string]ADRAcceptOutcome{},
+		audits:          []AgentAuditEntry{},
 	}
 	m.projects[id] = st
 	return m.enrichCountsLocked(st), nil
@@ -241,6 +259,15 @@ func (m *MemoryRepository) UpdateProjectSettings(_ context.Context, projectID st
 			lbl = []string{}
 		}
 		st.project.CustomLabels = lbl
+	}
+	if in.UpdatePolicyProfile {
+		st.project.PolicyProfile = in.PolicyProfile
+		if in.PolicyProfile == PolicyProfileSoloStrict {
+			st.project.BatchPolicy.RequireEstimate = true
+		}
+	}
+	if in.UpdateBatchPolicy && in.BatchPolicy != nil {
+		st.project.BatchPolicy = *in.BatchPolicy
 	}
 	st.project.UpdatedAt = time.Now().UTC()
 	m.appendAuditLocked(st, in.APIKeyPrefix, in.ActorLabel, "project.updateSettings", st.project.Code, "UPDATED", "Updated per-project settings")
@@ -292,6 +319,7 @@ func (m *MemoryRepository) UpsertDocument(_ context.Context, projectID string, i
 		existing.CurrentVersion++
 		existing.UpdatedAt = now
 		st.docs[in.Slug] = existing
+		m.markApprovalStaleLocked(st, ApprovalKindDocument, in.Slug, existing.CurrentVersion, now)
 		m.appendAuditLocked(st, "", in.ActorLabel, "spec.upsertDoc", in.Slug, "OK", in.ChangeSummary)
 		return existing, nil
 	}
@@ -376,6 +404,7 @@ func (m *MemoryRepository) UpsertMockup(_ context.Context, projectID string, in 
 		existing.Version++
 		existing.UpdatedAt = now
 		st.mockups[in.Code] = existing
+		m.markApprovalStaleLocked(st, ApprovalKindMockup, in.Code, existing.Version, now)
 		for id, task := range st.tasks {
 			if slices.Contains(task.MockupCodes, in.Code) && task.Status == "IN_PROGRESS" {
 				task.DriftStatus = "MOCKUP_UPDATED"
@@ -390,6 +419,7 @@ func (m *MemoryRepository) UpsertMockup(_ context.Context, projectID string, in 
 		Code:            in.Code,
 		Title:           in.Title,
 		AssetKind:       in.AssetKind,
+		LifecycleStatus: MockupLifecycleActive,
 		FigcraftPath:    in.FigcraftPath,
 		FigcraftPage:    in.FigcraftPage,
 		FigcraftNodeID:  in.FigcraftNodeID,
@@ -1361,6 +1391,7 @@ func (m *MemoryRepository) snapshotLocked(st *projectState) ProjectWorkbench {
 		Requirements: reqs,
 		ADRs:         adrs,
 		Mockups:      mockups,
+		Approvals:    m.sortedApprovalsLocked(st),
 		Epics:        epics,
 		Sprints:      sprints,
 		ERDEntities:  erds,
@@ -1508,6 +1539,7 @@ func (m *MemoryRepository) UpsertERDEntity(_ context.Context, projectID string, 
 		existing.Version++
 		existing.UpdatedAt = now
 		st.erdEntities[code] = existing
+		m.markApprovalStaleLocked(st, ApprovalKindERD, code, existing.Version, now)
 		return existing, nil
 	}
 	entity := ERDEntity{

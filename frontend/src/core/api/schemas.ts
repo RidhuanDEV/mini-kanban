@@ -107,6 +107,35 @@ export const userListQuery = z.strictObject({
 
 export const pageQuery = z.strictObject({ page: z.int().min(1) }).partial();
 
+export const policyProfiles = [
+  "GENERAL",
+  "SOLO_STRICT",
+  "STAGED_APPROVAL",
+] as const;
+
+export const batchPolicy = z.strictObject({
+  maxSp: z.int().min(1).max(200),
+  maxLightTasks: z.int().min(1).max(50),
+  maxHeavyTasks: z.int().min(1).max(20),
+  heavySpThreshold: z.int().min(1).max(100),
+  lightLabels: z.array(z.string().trim().min(1).max(40)).max(20),
+  requireEstimate: z.boolean(),
+});
+
+export const columnConfigItem = z.strictObject({
+  status: z.enum([
+    "BACKLOG",
+    "READY",
+    "IN_PROGRESS",
+    "BLOCKED",
+    "IN_REVIEW",
+    "DONE",
+  ]),
+  label: z.string().trim().min(1).max(40),
+  enabled: z.boolean(),
+  wipLimit: z.int().min(0).max(50).optional(),
+});
+
 // Mini Kanban strict request schemas
 export const newProject = z.strictObject({
   code: z
@@ -129,6 +158,8 @@ export const newProject = z.strictObject({
     .optional(),
   leaseTtlMinutes: z.int().min(5).max(240).optional(),
   customLabels: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+  policyProfile: z.enum(policyProfiles).optional(),
+  batchPolicy: batchPolicy.optional(),
 });
 
 export const updateProjectSettings = z.strictObject({
@@ -145,7 +176,132 @@ export const updateProjectSettings = z.strictObject({
     .optional(),
   leaseTtlMinutes: z.int().min(5).max(240).optional(),
   customLabels: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+  policyProfile: z.enum(policyProfiles).optional(),
+  batchPolicy: batchPolicy.optional(),
 });
+
+export const setMockupLifecycle = z.strictObject({
+  lifecycleStatus: z.enum(["ACTIVE", "ARCHIVED"]),
+});
+
+export const migrateMockups = z.strictObject({
+  dryRun: z.boolean().optional(),
+  oldFigcraftPath: z.string().trim().max(500).optional(),
+  newFigcraftPath: z.string().trim().min(1).max(500),
+  nodeMappings: z.record(z.string(), z.string()).optional(),
+  expectedMockupVersions: z.record(z.string(), z.int().min(1)).optional(),
+  expectedTaskVersions: z.record(z.string(), z.int().min(1)).optional(),
+});
+
+export const validateBatch = z.strictObject({
+  taskCodes: z.array(z.string().trim().min(1).max(32)).min(1).max(50),
+});
+
+export const approveArtifact = z.strictObject({
+  artifactKind: z.enum(["DOCUMENT", "MOCKUP", "ERD"]),
+  artifactCode: z.string().trim().min(1).max(80),
+  expectedVersion: z.int().min(0).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const bulkTaskEditItem = z.strictObject({
+  taskCode: z.string().trim().min(1).max(32),
+  expectedVersion: z.int().min(0),
+  priority: z.enum(["P0", "P1", "P2"]).optional(),
+  sprintCode: z.string().trim().max(32).optional(),
+  epicCode: z.string().trim().max(32).optional(),
+  assigneeLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
+  storyPoints: z.int().min(0).max(100).optional(),
+  addLabels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  removeLabels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+});
+
+export const bulkEditTasks = z.strictObject({
+  dryRun: z.boolean().optional(),
+  mode: z.enum(["ATOMIC", "PARTIAL"]).optional(),
+  items: z.array(bulkTaskEditItem).min(1).max(100),
+});
+
+export const importProjectConfig = z.strictObject({
+  schemaVersion: z.string().trim().max(64).optional(),
+  exportedAt: z.string().optional(),
+  projectCode: z.string().trim().max(20).optional(),
+  name: z.string().trim().max(LIMITS.projectName).optional(),
+  description: z.string().trim().max(LIMITS.projectDescription).optional(),
+  wipLimit: z.int().min(1).max(50).optional(),
+  requireFigcraftOnUi: z.boolean().optional(),
+  defaultBranch: z.string().trim().max(80).optional(),
+  defaultDodTemplate: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .optional(),
+  leaseTtlMinutes: z.int().min(5).max(240).optional(),
+  customLabels: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+  policyProfile: z.enum(policyProfiles).optional(),
+  batchPolicy: batchPolicy.optional(),
+  columnConfig: z.array(columnConfigItem).max(10).optional(),
+});
+
+export const updateColumns = z.strictObject({
+  columns: z.array(columnConfigItem).min(1).max(10),
+  statusMapping: z.record(z.string(), z.string()).optional(),
+});
+
+export const automationCondition = z.strictObject({
+  status: z.string().trim().max(24).optional(),
+  priority: z.string().trim().max(8).optional(),
+  label: z.string().trim().max(40).optional(),
+  taskType: z.string().trim().max(24).optional(),
+});
+
+export const automationAction = z.strictObject({
+  type: z.string().trim().min(1).max(40),
+  value: z.string().trim().min(1).max(300),
+});
+
+export const upsertAutomationRule = z.strictObject({
+  id: z.string().trim().max(64).optional(),
+  name: z.string().trim().min(1).max(120),
+  enabled: z.boolean(),
+  triggerEvent: z.enum([
+    "TASK_MOVED",
+    "TASK_CREATED",
+    "TASK_BLOCKED",
+    "LABEL_ADDED",
+  ]),
+  condition: automationCondition.optional(),
+  action: automationAction,
+});
+
+export const simulateAutomation = z.strictObject({
+  triggerEvent: z.enum([
+    "TASK_MOVED",
+    "TASK_CREATED",
+    "TASK_BLOCKED",
+    "LABEL_ADDED",
+  ]),
+  taskCode: z.string().trim().max(32).optional(),
+  targetStatus: z.string().trim().max(24).optional(),
+  addedLabel: z.string().trim().max(40).optional(),
+  recordLog: z.boolean().optional(),
+});
+
+export const portfolioQuery = z
+  .strictObject({
+    q: z.string().trim().max(120),
+    status: z.string().trim().max(24),
+  })
+  .partial();
+
+export const pagedTasksQuery = z
+  .strictObject({
+    status: z.string().trim().max(24),
+    q: z.string().trim().max(120),
+    limit: z.int().min(1).max(200),
+    offset: z.int().min(0),
+  })
+  .partial();
 
 export const upsertDoc = z.strictObject({
   docType: z.enum(["PRD", "SRS", "OVERVIEW"]),
@@ -464,6 +620,22 @@ export const role = z
     permissions: permissions.map((grant) => grant.permission),
   }));
 
+export const batchPolicyReply = z.object({
+  maxSp: z.int().default(21),
+  maxLightTasks: z.int().default(4),
+  maxHeavyTasks: z.int().default(1),
+  heavySpThreshold: z.int().default(8),
+  lightLabels: z.array(z.string()).default(["light", "chore"]),
+  requireEstimate: z.boolean().default(false),
+});
+
+export const columnConfigItemReply = z.object({
+  status: z.string(),
+  label: z.string(),
+  enabled: z.boolean(),
+  wipLimit: z.int().optional(),
+});
+
 export const project = z.object({
   id: z.guid(),
   code: z.string(),
@@ -477,6 +649,16 @@ export const project = z.object({
   defaultDodTemplate: z.array(z.string()).default([]),
   leaseTtlMinutes: z.int().default(30),
   customLabels: z.array(z.string()).default([]),
+  policyProfile: z.string().default("GENERAL"),
+  batchPolicy: batchPolicyReply.default({
+    maxSp: 21,
+    maxLightTasks: 4,
+    maxHeavyTasks: 1,
+    heavySpThreshold: 8,
+    lightLabels: ["light", "chore"],
+    requireEstimate: false,
+  }),
+  columnConfig: z.array(columnConfigItemReply).default([]),
   orderVersion: z.int().default(1),
   taskCount: z.int(),
   activeAdrs: z.int(),
@@ -529,6 +711,7 @@ export const mockupArtifact = z.object({
   code: z.string(),
   title: z.string(),
   assetKind: z.string(),
+  lifecycleStatus: z.string().default("ACTIVE"),
   figcraftPath: z.string(),
   figcraftPage: z.string(),
   figcraftNodeId: z.string(),
@@ -536,6 +719,21 @@ export const mockupArtifact = z.object({
   externalUrl: z.string(),
   uiStateContract: z.record(z.string(), z.string()),
   version: z.int(),
+});
+
+export const artifactApproval = z.object({
+  id: z.guid(),
+  projectId: z.guid(),
+  artifactKind: z.string(),
+  artifactCode: z.string(),
+  approvedVersion: z.int(),
+  currentVersion: z.int(),
+  status: z.string(),
+  approverUserId: z.string(),
+  approverLabel: z.string(),
+  note: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
 });
 
 export const checklistItemReply = z.object({
@@ -775,6 +973,7 @@ export const projectWorkbench = z.object({
   requirements: z.array(requirementNode),
   adrs: z.array(adr),
   mockups: z.array(mockupArtifact),
+  approvals: z.array(artifactApproval).default([]),
   epics: z.array(epic).default([]),
   sprints: z.array(sprint).default([]),
   erdEntities: z.array(erdEntity).default([]),
@@ -848,6 +1047,190 @@ export const taskCapsule = z.object({
   payloadBytes: z.int(),
 });
 
+export const designMigrationResult = z.object({
+  dryRun: z.boolean(),
+  applied: z.boolean(),
+  matchedMockups: z.array(z.string()),
+  affectedTasks: z.array(z.string()),
+  conflicts: z.array(
+    z.object({
+      entityType: z.string(),
+      entityCode: z.string(),
+      code: z.string(),
+      reason: z.string(),
+    }),
+  ),
+  updatedMockups: z.array(mockupArtifact),
+});
+
+export const batchValidationResult = z.object({
+  allowed: z.boolean(),
+  policyProfile: z.string(),
+  taskCodes: z.array(z.string()),
+  totalSp: z.int(),
+  maxSp: z.int(),
+  lightCount: z.int(),
+  heavyCount: z.int(),
+  unestimatedCodes: z.array(z.string()),
+  violations: z.array(
+    z.object({
+      code: z.string(),
+      message: z.string(),
+      taskCodes: z.array(z.string()),
+    }),
+  ),
+});
+
+export const bulkEditResult = z.object({
+  dryRun: z.boolean(),
+  mode: z.string(),
+  appliedCount: z.int(),
+  conflictCount: z.int(),
+  rolledBack: z.boolean(),
+  items: z.array(
+    z.object({
+      taskCode: z.string(),
+      ok: z.boolean(),
+      applied: z.boolean(),
+      serverVersion: z.int(),
+      code: z.string().optional(),
+      reason: z.string().optional(),
+    }),
+  ),
+  updatedTasks: z.array(task),
+});
+
+export const projectConfigSnapshot = z.object({
+  schemaVersion: z.string(),
+  exportedAt: z.string(),
+  projectCode: z.string(),
+  name: z.string(),
+  description: z.string(),
+  wipLimit: z.int(),
+  requireFigcraftOnUi: z.boolean(),
+  defaultBranch: z.string(),
+  defaultDodTemplate: z.array(z.string()),
+  leaseTtlMinutes: z.int(),
+  customLabels: z.array(z.string()),
+  policyProfile: z.string(),
+  batchPolicy: batchPolicyReply,
+  columnConfig: z.array(columnConfigItemReply).default([]),
+});
+
+export const columnConfigUpdateResult = z.object({
+  project,
+  columns: z.array(columnConfigItemReply),
+  migratedTasks: z.int(),
+});
+
+export const automationRule = z.object({
+  id: z.guid(),
+  projectId: z.guid(),
+  name: z.string(),
+  enabled: z.boolean(),
+  triggerEvent: z.string(),
+  condition: z.object({
+    status: z.string().optional(),
+    priority: z.string().optional(),
+    label: z.string().optional(),
+    taskType: z.string().optional(),
+  }),
+  action: z.object({
+    type: z.string(),
+    value: z.string(),
+  }),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const automationRun = z.object({
+  id: z.int(),
+  projectId: z.guid(),
+  ruleId: z.string().optional(),
+  ruleName: z.string(),
+  triggerEvent: z.string(),
+  entityCode: z.string(),
+  status: z.string(),
+  detail: z.string(),
+  createdAt: z.string(),
+});
+
+export const automationOverview = z.object({
+  rules: z.array(automationRule),
+  runs: z.array(automationRun),
+});
+
+export const automationSimulationResult = z.object({
+  triggerEvent: z.string(),
+  taskCode: z.string(),
+  loopStopped: z.boolean(),
+  blockedHuman: z.boolean(),
+  executedActions: z.int(),
+  steps: z.array(
+    z.object({
+      depth: z.int(),
+      ruleId: z.string(),
+      ruleName: z.string(),
+      triggerEvent: z.string(),
+      actionType: z.string(),
+      actionValue: z.string(),
+      status: z.string(),
+      detail: z.string(),
+    }),
+  ),
+});
+
+export const portfolioSummary = z.object({
+  totalProjects: z.int(),
+  totalTasks: z.int(),
+  activeWipTotal: z.int(),
+  inFlowWipTotal: z.int(),
+  blockedTotal: z.int(),
+  reviewTotal: z.int(),
+  projects: z.array(
+    z.object({
+      projectId: z.guid(),
+      projectCode: z.string(),
+      projectName: z.string(),
+      viewerRole: z.string(),
+      policyProfile: z.string(),
+      wipLimit: z.int(),
+      taskCount: z.int(),
+      activeWipCount: z.int(),
+      inFlowWipCount: z.int(),
+      blockedCount: z.int(),
+      reviewCount: z.int(),
+      oldestReviewAgeHrs: z.number(),
+      staleApprovalsCount: z.int(),
+    }),
+  ),
+  matchingTasks: z.array(
+    z.object({
+      projectId: z.guid(),
+      projectCode: z.string(),
+      projectName: z.string(),
+      taskCode: z.string(),
+      title: z.string(),
+      status: z.string(),
+      priority: z.string(),
+      assigneeLabel: z.string(),
+      blockedReason: z.string(),
+      updatedAt: z.string(),
+    }),
+  ),
+});
+
+export const pagedTasksResult = z.object({
+  tasks: z.array(task),
+  limit: z.int(),
+  offset: z.int(),
+  orderVersion: z.int(),
+  totalMatching: z.int(),
+  totalPerStatus: z.record(z.string(), z.int()),
+  hasMore: z.boolean(),
+  hasMorePerStatus: z.record(z.string(), z.boolean()),
+});
+
 export const pageMeta = z.object({
   page: z.int(),
   limit: z.int(),
@@ -897,3 +1280,18 @@ export type APIContract = z.output<typeof apiContract>;
 export type ChecklistItem = z.output<typeof checklistItemReply>;
 export type SprintMetrics = z.output<typeof sprintMetrics>;
 export type RTMRow = z.output<typeof rtmRow>;
+export type BatchPolicy = z.output<typeof batchPolicyReply>;
+export type ColumnConfigItem = z.output<typeof columnConfigItemReply>;
+export type ArtifactApproval = z.output<typeof artifactApproval>;
+export type DesignMigrationResult = z.output<typeof designMigrationResult>;
+export type BatchValidationResult = z.output<typeof batchValidationResult>;
+export type BulkEditResult = z.output<typeof bulkEditResult>;
+export type ProjectConfigSnapshot = z.output<typeof projectConfigSnapshot>;
+export type AutomationRule = z.output<typeof automationRule>;
+export type AutomationRun = z.output<typeof automationRun>;
+export type AutomationOverview = z.output<typeof automationOverview>;
+export type AutomationSimulationResult = z.output<
+  typeof automationSimulationResult
+>;
+export type PortfolioSummary = z.output<typeof portfolioSummary>;
+export type PagedTasksResult = z.output<typeof pagedTasksResult>;

@@ -27,7 +27,7 @@ func (p *PostgresRepository) ListProjects(ctx context.Context, userID string) ([
 	rows, err := p.pool.Query(ctx, `
 		SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 		       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-		       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
+		       default_dod_template, lease_ttl_minutes, custom_labels, policy_profile, batch_policy, column_config, order_version,
 		       created_at, updated_at,
 		       (SELECT count(*) FROM mk_tasks t WHERE t.project_id = mk_projects.id),
 		       (SELECT count(*) FROM mk_adrs a WHERE a.project_id = mk_projects.id AND a.status = 'ACCEPTED'),
@@ -45,17 +45,24 @@ func (p *PostgresRepository) ListProjects(ctx context.Context, userID string) ([
 	out := []Project{}
 	for rows.Next() {
 		var item Project
-		var dodB, labelsB []byte
+		var dodB, labelsB, bpB, colB []byte
 		if err = rows.Scan(&item.ID, &item.OwnerUserID, &item.Code, &item.Name, &item.Description, &item.WipLimit,
 			&item.FigcraftDir, &item.RequireFigcraftOnUI, &item.RepoURL, &item.DefaultBranch,
-			&dodB, &item.LeaseTTLMinutes, &labelsB, &item.OrderVersion,
+			&dodB, &item.LeaseTTLMinutes, &labelsB, &item.PolicyProfile, &bpB, &colB, &item.OrderVersion,
 			&item.CreatedAt, &item.UpdatedAt, &item.TaskCount, &item.ActiveADRs, &item.DriftCount); err != nil {
 			return nil, fault.DB(err)
 		}
 		item.DefaultDodTemplate = []string{}
 		item.CustomLabels = []string{}
+		item.BatchPolicy = DefaultBatchPolicy()
+		item.ColumnConfig = []ColumnConfigItem{}
 		_ = json.Unmarshal(dodB, &item.DefaultDodTemplate)
 		_ = json.Unmarshal(labelsB, &item.CustomLabels)
+		_ = json.Unmarshal(bpB, &item.BatchPolicy)
+		_ = json.Unmarshal(colB, &item.ColumnConfig)
+		if len(item.ColumnConfig) == 0 {
+			item.ColumnConfig = DefaultColumnConfig()
+		}
 		out = append(out, item)
 	}
 	return out, fault.DB(rows.Err())
@@ -77,23 +84,35 @@ func (p *PostgresRepository) CreateProject(ctx context.Context, ownerUserID stri
 	}
 	dodB, _ := json.Marshal(dodTpl)
 	labelsB, _ := json.Marshal(labels)
+	profile := in.PolicyProfile
+	if profile == "" {
+		profile = PolicyProfileGeneral
+	}
+	bp := DefaultBatchPolicy()
+	if in.BatchPolicy != nil {
+		bp = *in.BatchPolicy
+	}
+	bpB, _ := json.Marshal(bp)
 	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
-		var outDodB, outLabelsB []byte
+		var outDodB, outLabelsB, outBPB []byte
 		err := tx.QueryRow(ctx, `
-			INSERT INTO mk_projects (owner_user_id, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb)
-			RETURNING id::text, owner_user_id::text, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels, order_version, created_at, updated_at`,
-			ownerUserID, in.Code, in.Name, in.Description, in.WipLimit, in.FigcraftDir, reqUI, in.RepoURL, in.DefaultBranch, string(dodB), in.LeaseTTLMinutes, string(labelsB),
+			INSERT INTO mk_projects (owner_user_id, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels, policy_profile, batch_policy)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb, $13, $14::jsonb)
+			RETURNING id::text, owner_user_id::text, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels, policy_profile, batch_policy, order_version, created_at, updated_at`,
+			ownerUserID, in.Code, in.Name, in.Description, in.WipLimit, in.FigcraftDir, reqUI, in.RepoURL, in.DefaultBranch, string(dodB), in.LeaseTTLMinutes, string(labelsB), profile, string(bpB),
 		).Scan(&created.ID, &created.OwnerUserID, &created.Code, &created.Name, &created.Description, &created.WipLimit,
 			&created.FigcraftDir, &created.RequireFigcraftOnUI, &created.RepoURL, &created.DefaultBranch,
-			&outDodB, &created.LeaseTTLMinutes, &outLabelsB, &created.OrderVersion, &created.CreatedAt, &created.UpdatedAt)
+			&outDodB, &created.LeaseTTLMinutes, &outLabelsB, &created.PolicyProfile, &outBPB, &created.OrderVersion, &created.CreatedAt, &created.UpdatedAt)
 		if err != nil {
 			return fault.DB(err)
 		}
 		created.DefaultDodTemplate = []string{}
 		created.CustomLabels = []string{}
+		created.BatchPolicy = DefaultBatchPolicy()
+		created.ColumnConfig = DefaultColumnConfig()
 		_ = json.Unmarshal(outDodB, &created.DefaultDodTemplate)
 		_ = json.Unmarshal(outLabelsB, &created.CustomLabels)
+		_ = json.Unmarshal(outBPB, &created.BatchPolicy)
 		if _, err = tx.Exec(ctx, `
 			INSERT INTO mk_project_members (project_id, user_id, member_role)
 			VALUES ($1::uuid, $2::uuid, 'OWNER')
@@ -144,16 +163,16 @@ func (p *PostgresRepository) GetWorkbench(ctx context.Context, userID string, pr
 func (p *PostgresRepository) UpdateProjectSettings(ctx context.Context, projectID string, in UpdateProjectSettingsInput) (Project, error) {
 	var out Project
 	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
-		var dodB, labelsB []byte
+		var dodB, labelsB, bpB, colB []byte
 		if err := tx.QueryRow(ctx, `
 			SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 			       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-			       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
+			       default_dod_template, lease_ttl_minutes, custom_labels, policy_profile, batch_policy, column_config, order_version,
 			       created_at, updated_at
 			FROM mk_projects WHERE id = $1::uuid FOR UPDATE`, projectID,
 		).Scan(&out.ID, &out.OwnerUserID, &out.Code, &out.Name, &out.Description, &out.WipLimit,
 			&out.FigcraftDir, &out.RequireFigcraftOnUI, &out.RepoURL, &out.DefaultBranch,
-			&dodB, &out.LeaseTTLMinutes, &labelsB, &out.OrderVersion, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			&dodB, &out.LeaseTTLMinutes, &labelsB, &out.PolicyProfile, &bpB, &colB, &out.OrderVersion, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fault.New(fault.Missing, "Project not found")
 			}
@@ -161,8 +180,15 @@ func (p *PostgresRepository) UpdateProjectSettings(ctx context.Context, projectI
 		}
 		out.DefaultDodTemplate = []string{}
 		out.CustomLabels = []string{}
+		out.BatchPolicy = DefaultBatchPolicy()
+		out.ColumnConfig = []ColumnConfigItem{}
 		_ = json.Unmarshal(dodB, &out.DefaultDodTemplate)
 		_ = json.Unmarshal(labelsB, &out.CustomLabels)
+		_ = json.Unmarshal(bpB, &out.BatchPolicy)
+		_ = json.Unmarshal(colB, &out.ColumnConfig)
+		if len(out.ColumnConfig) == 0 {
+			out.ColumnConfig = DefaultColumnConfig()
+		}
 		if in.UpdateName {
 			out.Name = in.Name
 		}
@@ -199,21 +225,32 @@ func (p *PostgresRepository) UpdateProjectSettings(ctx context.Context, projectI
 				out.CustomLabels = []string{}
 			}
 		}
+		if in.UpdatePolicyProfile {
+			out.PolicyProfile = in.PolicyProfile
+			if in.PolicyProfile == PolicyProfileSoloStrict {
+				out.BatchPolicy.RequireEstimate = true
+			}
+		}
+		if in.UpdateBatchPolicy && in.BatchPolicy != nil {
+			out.BatchPolicy = *in.BatchPolicy
+		}
 		newDodB, _ := json.Marshal(out.DefaultDodTemplate)
 		newLabelsB, _ := json.Marshal(out.CustomLabels)
+		newBPB, _ := json.Marshal(out.BatchPolicy)
 		if err := tx.QueryRow(ctx, `
 			UPDATE mk_projects
 			SET name = $2, description = $3, wip_limit = $4,
 			    figcraft_dir = $5, require_figcraft_on_ui = $6,
 			    repo_url = $7, default_branch = $8,
 			    default_dod_template = $9::jsonb, lease_ttl_minutes = $10,
-			    custom_labels = $11::jsonb, updated_at = now()
+			    custom_labels = $11::jsonb, policy_profile = $12,
+			    batch_policy = $13::jsonb, updated_at = now()
 			WHERE id = $1::uuid
 			RETURNING updated_at`,
 			projectID, out.Name, out.Description, out.WipLimit,
 			out.FigcraftDir, out.RequireFigcraftOnUI,
 			out.RepoURL, out.DefaultBranch,
-			string(newDodB), out.LeaseTTLMinutes, string(newLabelsB),
+			string(newDodB), out.LeaseTTLMinutes, string(newLabelsB), out.PolicyProfile, string(newBPB),
 		).Scan(&out.UpdatedAt); err != nil {
 			return fault.DB(err)
 		}
@@ -228,11 +265,11 @@ func (p *PostgresRepository) UpdateProjectSettings(ctx context.Context, projectI
 
 func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, projectID string) (ProjectWorkbench, error) {
 	var wb ProjectWorkbench
-	var dodB, labelsB []byte
+	var dodB, labelsB, bpB, colB []byte
 	err := p.pool.QueryRow(ctx, `
 		SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 		       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-		       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
+		       default_dod_template, lease_ttl_minutes, custom_labels, policy_profile, batch_policy, column_config, order_version,
 		       created_at, updated_at,
 		       (SELECT count(*) FROM mk_tasks t WHERE t.project_id = mk_projects.id),
 		       (SELECT count(*) FROM mk_adrs a WHERE a.project_id = mk_projects.id AND a.status = 'ACCEPTED'),
@@ -240,7 +277,7 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 		FROM mk_projects WHERE id = $1::uuid`, projectID,
 	).Scan(&wb.Project.ID, &wb.Project.OwnerUserID, &wb.Project.Code, &wb.Project.Name, &wb.Project.Description, &wb.Project.WipLimit,
 		&wb.Project.FigcraftDir, &wb.Project.RequireFigcraftOnUI, &wb.Project.RepoURL, &wb.Project.DefaultBranch,
-		&dodB, &wb.Project.LeaseTTLMinutes, &labelsB, &wb.Project.OrderVersion,
+		&dodB, &wb.Project.LeaseTTLMinutes, &labelsB, &wb.Project.PolicyProfile, &bpB, &colB, &wb.Project.OrderVersion,
 		&wb.Project.CreatedAt, &wb.Project.UpdatedAt, &wb.Project.TaskCount, &wb.Project.ActiveADRs, &wb.Project.DriftCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectWorkbench{}, fault.New(fault.Missing, "Project not found")
@@ -250,8 +287,15 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 	}
 	wb.Project.DefaultDodTemplate = []string{}
 	wb.Project.CustomLabels = []string{}
+	wb.Project.BatchPolicy = DefaultBatchPolicy()
+	wb.Project.ColumnConfig = []ColumnConfigItem{}
 	_ = json.Unmarshal(dodB, &wb.Project.DefaultDodTemplate)
 	_ = json.Unmarshal(labelsB, &wb.Project.CustomLabels)
+	_ = json.Unmarshal(bpB, &wb.Project.BatchPolicy)
+	_ = json.Unmarshal(colB, &wb.Project.ColumnConfig)
+	if len(wb.Project.ColumnConfig) == 0 {
+		wb.Project.ColumnConfig = DefaultColumnConfig()
+	}
 
 	wb.Members = []ProjectMember{}
 	memRows, err := p.pool.Query(ctx, `
@@ -322,14 +366,14 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 	adrRows.Close()
 
 	wb.Mockups = []MockupArtifact{}
-	mockRows, err := p.pool.Query(ctx, `SELECT id::text, project_id::text, code, title, asset_kind, figcraft_path, figcraft_page, figcraft_node_id, external_url, ui_state_contract, version, updated_at FROM mk_mockup_artifacts WHERE project_id = $1::uuid ORDER BY code`, projectID)
+	mockRows, err := p.pool.Query(ctx, `SELECT id::text, project_id::text, code, title, asset_kind, lifecycle_status, figcraft_path, figcraft_page, figcraft_node_id, external_url, ui_state_contract, version, updated_at FROM mk_mockup_artifacts WHERE project_id = $1::uuid ORDER BY code`, projectID)
 	if err != nil {
 		return ProjectWorkbench{}, fault.DB(err)
 	}
 	for mockRows.Next() {
 		var mk MockupArtifact
 		var rawContract []byte
-		if err = mockRows.Scan(&mk.ID, &mk.ProjectID, &mk.Code, &mk.Title, &mk.AssetKind, &mk.FigcraftPath, &mk.FigcraftPage, &mk.FigcraftNodeID, &mk.ExternalURL, &rawContract, &mk.Version, &mk.UpdatedAt); err != nil {
+		if err = mockRows.Scan(&mk.ID, &mk.ProjectID, &mk.Code, &mk.Title, &mk.AssetKind, &mk.LifecycleStatus, &mk.FigcraftPath, &mk.FigcraftPage, &mk.FigcraftNodeID, &mk.ExternalURL, &rawContract, &mk.Version, &mk.UpdatedAt); err != nil {
 			mockRows.Close()
 			return ProjectWorkbench{}, fault.DB(err)
 		}
@@ -341,6 +385,9 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 		wb.Mockups = append(wb.Mockups, mk)
 	}
 	mockRows.Close()
+	if err = p.loadApprovals(ctx, &wb); err != nil {
+		return ProjectWorkbench{}, err
+	}
 
 	wb.Tasks, err = p.loadTasks(ctx, p.pool, projectID)
 	if err != nil {
@@ -482,8 +529,10 @@ func (p *PostgresRepository) UpsertDocument(ctx context.Context, projectID strin
 		).Scan(&out.ID, &out.ProjectID, &out.DocType, &out.Slug, &out.Title, &out.CurrentVersion, &out.ContentMd, &out.UpdatedAt); err != nil {
 			return fault.DB(err)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mk_spec_versions (spec_document_id, version, content_md, change_summary, actor_label) VALUES ($1::uuid, $2, $3, $4, $5)`, out.ID, nextVer, in.ContentMd, in.ChangeSummary, in.ActorLabel)
-		return fault.DB(err)
+		if _, err = tx.Exec(ctx, `INSERT INTO mk_spec_versions (spec_document_id, version, content_md, change_summary, actor_label) VALUES ($1::uuid, $2, $3, $4, $5)`, out.ID, nextVer, in.ContentMd, in.ChangeSummary, in.ActorLabel); err != nil {
+			return fault.DB(err)
+		}
+		return markApprovalStaleTx(ctx, tx, projectID, ApprovalKindDocument, out.Slug, out.CurrentVersion)
 	})
 	return out, err
 }
@@ -505,22 +554,27 @@ func (p *PostgresRepository) UpsertRequirement(ctx context.Context, projectID st
 func (p *PostgresRepository) UpsertMockup(ctx context.Context, projectID string, in UpsertMockupInput) (MockupArtifact, error) {
 	var out MockupArtifact
 	contractJSON, _ := json.Marshal(in.UIStateContract)
-	err := p.pool.QueryRow(ctx, `
-		INSERT INTO mk_mockup_artifacts (project_id, code, title, asset_kind, figcraft_path, figcraft_page, figcraft_node_id, external_url, ui_state_contract)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
-		ON CONFLICT (project_id, code) DO UPDATE
-		SET title = EXCLUDED.title, asset_kind = EXCLUDED.asset_kind, figcraft_path = EXCLUDED.figcraft_path,
-		    figcraft_page = EXCLUDED.figcraft_page, figcraft_node_id = EXCLUDED.figcraft_node_id,
-		    external_url = EXCLUDED.external_url, ui_state_contract = EXCLUDED.ui_state_contract,
-		    version = mk_mockup_artifacts.version + 1, updated_at = now()
-		RETURNING id::text, project_id::text, code, title, asset_kind, figcraft_path, figcraft_page, figcraft_node_id, external_url, version, updated_at`,
-		projectID, in.Code, in.Title, in.AssetKind, in.FigcraftPath, in.FigcraftPage, in.FigcraftNodeID, in.ExternalURL, string(contractJSON),
-	).Scan(&out.ID, &out.ProjectID, &out.Code, &out.Title, &out.AssetKind, &out.FigcraftPath, &out.FigcraftPage, &out.FigcraftNodeID, &out.ExternalURL, &out.Version, &out.UpdatedAt)
-	if out.FigcraftNodeID != "" {
-		out.FigcraftURI = "figcraft://node/" + out.FigcraftNodeID
-	}
-	out.UIStateContract = in.UIStateContract
-	return out, fault.DB(err)
+	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO mk_mockup_artifacts (project_id, code, title, asset_kind, figcraft_path, figcraft_page, figcraft_node_id, external_url, ui_state_contract)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+			ON CONFLICT (project_id, code) DO UPDATE
+			SET title = EXCLUDED.title, asset_kind = EXCLUDED.asset_kind, figcraft_path = EXCLUDED.figcraft_path,
+			    figcraft_page = EXCLUDED.figcraft_page, figcraft_node_id = EXCLUDED.figcraft_node_id,
+			    external_url = EXCLUDED.external_url, ui_state_contract = EXCLUDED.ui_state_contract,
+			    version = mk_mockup_artifacts.version + 1, updated_at = now()
+			RETURNING id::text, project_id::text, code, title, asset_kind, lifecycle_status, figcraft_path, figcraft_page, figcraft_node_id, external_url, version, updated_at`,
+			projectID, in.Code, in.Title, in.AssetKind, in.FigcraftPath, in.FigcraftPage, in.FigcraftNodeID, in.ExternalURL, string(contractJSON),
+		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.Title, &out.AssetKind, &out.LifecycleStatus, &out.FigcraftPath, &out.FigcraftPage, &out.FigcraftNodeID, &out.ExternalURL, &out.Version, &out.UpdatedAt); err != nil {
+			return fault.DB(err)
+		}
+		if out.FigcraftNodeID != "" {
+			out.FigcraftURI = "figcraft://node/" + out.FigcraftNodeID
+		}
+		out.UIStateContract = in.UIStateContract
+		return markApprovalStaleTx(ctx, tx, projectID, ApprovalKindMockup, out.Code, out.Version)
+	})
+	return out, err
 }
 
 func (p *PostgresRepository) CreateADR(ctx context.Context, projectID string, in CreateADRInput) (ADR, error) {

@@ -70,6 +70,8 @@ func TestRegistryAndOpenAPI(t *testing.T) {
 		path = strings.ReplaceAll(path, "{taskId}", "TASK-1")
 		path = strings.ReplaceAll(path, "{keyId}", "00000000-0000-4000-8000-000000000002")
 		path = strings.ReplaceAll(path, "{userId}", "00000000-0000-4000-8000-000000000003")
+		path = strings.ReplaceAll(path, "{code}", "MOCK-001")
+		path = strings.ReplaceAll(path, "{ruleId}", "00000000-0000-4000-8000-000000000004")
 		path = strings.ReplaceAll(path, "{module}", "system")
 		req := httptest.NewRequest(ep.Method, path, nil)
 		response := httptest.NewRecorder()

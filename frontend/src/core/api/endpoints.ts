@@ -18,6 +18,8 @@ interface Resources {
   readonly roles: schema.Role;
   readonly permissions: schema.Permission;
   readonly projects: schema.Project;
+  readonly portfolio: schema.PortfolioSummary;
+  readonly automations: schema.AutomationOverview;
   readonly capsules: schema.TaskCapsule;
   readonly comments: schema.TaskComment;
   readonly impacts: schema.ADRImpactPreview;
@@ -25,7 +27,7 @@ interface Resources {
 }
 export type Resource = keyof Resources;
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface Endpoint<
   Path extends string,
@@ -119,6 +121,14 @@ export const endpoints = {
     }),
   },
   projects: {
+    portfolio: define({
+      ...reads,
+      path: "/api/portfolio",
+      access: "session",
+      resource: "portfolio",
+      query: schema.portfolioQuery,
+      data: schema.portfolioSummary,
+    }),
     list: define({
       ...reads,
       path: "/api/projects",
@@ -135,7 +145,7 @@ export const endpoints = {
       body: schema.newProject,
       query: schema.none,
       data: schema.project,
-      changes: ["projects"],
+      changes: ["projects", "portfolio"],
     }),
     updateSettings: define({
       method: "PATCH",
@@ -145,7 +155,131 @@ export const endpoints = {
       body: schema.updateProjectSettings,
       query: schema.none,
       data: schema.project,
-      changes: ["projects", "progress"],
+      changes: ["projects", "progress", "portfolio"],
+    }),
+    updateColumns: define({
+      method: "PUT",
+      path: "/api/projects/{id}/columns",
+      access: "session",
+      resource: "projects",
+      body: schema.updateColumns,
+      query: schema.none,
+      data: schema.columnConfigUpdateResult,
+      changes: ["projects", "progress", "portfolio"],
+    }),
+    exportConfig: define({
+      ...reads,
+      path: "/api/projects/{id}/config-export",
+      access: "session",
+      resource: "projects",
+      query: schema.none,
+      data: schema.projectConfigSnapshot,
+    }),
+    importConfig: define({
+      method: "POST",
+      path: "/api/projects/{id}/config-import",
+      access: "session",
+      resource: "projects",
+      body: schema.importProjectConfig,
+      query: schema.none,
+      data: schema.project,
+      changes: ["projects", "progress", "portfolio"],
+    }),
+    validateBatch: define({
+      method: "POST",
+      path: "/api/projects/{id}/batch-validate",
+      access: "session",
+      resource: "projects",
+      body: schema.validateBatch,
+      query: schema.none,
+      data: schema.batchValidationResult,
+      changes: ["projects"],
+    }),
+    setMockupLifecycle: define({
+      method: "PATCH",
+      path: "/api/projects/{id}/mockups/{code}/lifecycle",
+      access: "session",
+      resource: "projects",
+      body: schema.setMockupLifecycle,
+      query: schema.none,
+      data: schema.mockupArtifact,
+      changes: ["projects", "capsules"],
+    }),
+    migrateMockups: define({
+      method: "POST",
+      path: "/api/projects/{id}/mockups/migrate",
+      access: "session",
+      resource: "projects",
+      body: schema.migrateMockups,
+      query: schema.none,
+      data: schema.designMigrationResult,
+      changes: ["projects", "capsules"],
+    }),
+    approveArtifact: define({
+      method: "POST",
+      path: "/api/projects/{id}/approvals",
+      access: "session",
+      resource: "projects",
+      body: schema.approveArtifact,
+      query: schema.none,
+      data: schema.artifactApproval,
+      changes: ["projects", "portfolio"],
+    }),
+    listTasksPaged: define({
+      ...reads,
+      path: "/api/projects/{id}/tasks",
+      access: "session",
+      resource: "projects",
+      query: schema.pagedTasksQuery,
+      data: schema.pagedTasksResult,
+    }),
+    bulkEditTasks: define({
+      method: "POST",
+      path: "/api/projects/{id}/tasks/bulk",
+      access: "session",
+      resource: "projects",
+      body: schema.bulkEditTasks,
+      query: schema.none,
+      data: schema.bulkEditResult,
+      changes: ["projects", "progress", "portfolio"],
+    }),
+    listAutomations: define({
+      ...reads,
+      path: "/api/projects/{id}/automations",
+      access: "session",
+      resource: "automations",
+      query: schema.none,
+      data: schema.automationOverview,
+    }),
+    upsertAutomation: define({
+      method: "POST",
+      path: "/api/projects/{id}/automations",
+      access: "session",
+      resource: "automations",
+      body: schema.upsertAutomationRule,
+      query: schema.none,
+      data: schema.automationRule,
+      changes: ["automations", "projects"],
+    }),
+    deleteAutomation: define({
+      method: "DELETE",
+      path: "/api/projects/{id}/automations/{ruleId}",
+      access: "session",
+      resource: "automations",
+      body: schema.none,
+      query: schema.none,
+      data: schema.ignored,
+      changes: ["automations", "projects"],
+    }),
+    simulateAutomation: define({
+      method: "POST",
+      path: "/api/projects/{id}/automations/simulate",
+      access: "session",
+      resource: "automations",
+      body: schema.simulateAutomation,
+      query: schema.none,
+      data: schema.automationSimulationResult,
+      changes: ["automations"],
     }),
     overview: define({
       ...reads,

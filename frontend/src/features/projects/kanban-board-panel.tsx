@@ -22,14 +22,86 @@ import {
   type BoardColumn,
   type TaskStatus,
 } from "./task-dialogs";
+import { BulkEditDialog } from "./governance-panels";
 
 type SortMode = "manual" | "priority" | "age";
+type SwimlaneMode = "NONE" | "EPIC" | "ASSIGNEE" | "PRIORITY";
+
+const PAGE_STEP = 25;
 
 const sortOptions = [
   { id: "manual", name: "Urutan manual (tim)" },
   { id: "priority", name: "Prioritas (P0 → P2)" },
   { id: "age", name: "Usia tertua dulu" },
 ] as const;
+
+const swimlaneOptions = [
+  { id: "NONE", name: "Tanpa Swimlane" },
+  { id: "EPIC", name: "Swimlane: Per Epic (Visual)" },
+  { id: "ASSIGNEE", name: "Swimlane: Per Assignee (Visual)" },
+  { id: "PRIORITY", name: "Swimlane: Per Prioritas (Visual)" },
+] as const;
+
+function parseSwimlaneMode(raw: string): SwimlaneMode {
+  if (raw === "EPIC" || raw === "ASSIGNEE" || raw === "PRIORITY") {
+    return raw;
+  }
+  return "NONE";
+}
+
+function buildSwimlanes(
+  tasks: readonly Task[],
+  mode: SwimlaneMode,
+): { key: string; label: string; tasks: Task[] }[] {
+  if (mode === "NONE") {
+    return [{ key: "ALL", label: "", tasks: [...tasks] }];
+  }
+  const map = new Map<string, Task[]>();
+  for (const tk of tasks) {
+    let key: string;
+    if (mode === "EPIC") {
+      key = tk.epicCode.length > 0 ? tk.epicCode : "Tanpa Epic";
+    } else if (mode === "ASSIGNEE") {
+      key = tk.assigneeLabel.length > 0 ? tk.assigneeLabel : "Belum Di-assign";
+    } else {
+      key = `Prioritas ${tk.priority}`;
+    }
+    const existing = map.get(key);
+    if (existing === undefined) {
+      map.set(key, [tk]);
+    } else {
+      existing.push(tk);
+    }
+  }
+  return [...map.entries()].map(([key, items]) => ({
+    key,
+    label: key,
+    tasks: items,
+  }));
+}
+
+interface VisibleBoardColumn {
+  readonly id: BoardColumn;
+  readonly label: string;
+}
+
+function resolveVisibleColumns(
+  workbench: ProjectWorkbench,
+): VisibleBoardColumn[] {
+  if (workbench.project.columnConfig.length === 0) {
+    return BOARD_COLUMNS.map((c) => ({ id: c.id, label: c.label }));
+  }
+  const out: VisibleBoardColumn[] = [];
+  for (const cfg of workbench.project.columnConfig) {
+    const id = parseBoardColumn(cfg.status);
+    if (id !== null && cfg.enabled) {
+      out.push({ id, label: cfg.label.trim() || id });
+    }
+  }
+  return out.length > 0
+    ? out
+    : BOARD_COLUMNS.map((c) => ({ id: c.id, label: c.label }));
+}
 
 interface DragSession {
   readonly taskCode: string;
@@ -385,6 +457,8 @@ function TaskCard({
   canDrag,
   isDragging,
   selected,
+  bulkSelected,
+  onToggleBulk,
   onSelect,
   onOpenDetail,
   onOpenMove,
@@ -397,6 +471,8 @@ function TaskCard({
   canDrag: boolean;
   isDragging: boolean;
   selected: boolean;
+  bulkSelected?: boolean;
+  onToggleBulk?: () => void;
   onSelect: () => void;
   onOpenDetail: () => void;
   onOpenMove: () => void;
@@ -478,7 +554,19 @@ function TaskCard({
           )}
           <span className="mono">{`${item.code} · ${item.taskType}`}</span>
         </div>
-        <span className="mono">{item.priority}</span>
+        <div className="row">
+          {canMutate && onToggleBulk !== undefined && (
+            <Button
+              variant={bulkSelected ? "primary" : "quiet"}
+              aria-pressed={bulkSelected}
+              aria-label={`Pilih ${item.code} untuk edit massal`}
+              onClick={onToggleBulk}
+            >
+              {bulkSelected ? "✓" : "Pilih"}
+            </Button>
+          )}
+          <span className="mono">{item.priority}</span>
+        </div>
       </div>
       <h2>{item.title}</h2>
       {agileMeta.length > 0 && (
@@ -703,6 +791,10 @@ export function KanbanBoardPanel({
   const [moveDialog, setMoveDialog] = useState<PendingMoveDialog | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortMode, setSortMode] = useState<SortMode>("manual");
+  const [swimlaneMode, setSwimlaneMode] = useState<SwimlaneMode>("NONE");
+  const [bulkCodes, setBulkCodes] = useState<string[]>([]);
+  const [bulkOpen, setBulkOpen] = useState<boolean>(false);
+  const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [sprintFilter, setSprintFilter] = useState<string>("ALL");
   const [labelFilter, setLabelFilter] = useState<string>("ALL");
@@ -738,6 +830,21 @@ export function KanbanBoardPanel({
 
   const activeSprintCode =
     workbench.sprints.find((sp) => sp.status === "ACTIVE")?.code ?? "";
+  const visibleColumns = useMemo(
+    () => resolveVisibleColumns(workbench),
+    [workbench],
+  );
+  const selectedBulkTasks = useMemo(
+    () => workbench.tasks.filter((t) => bulkCodes.includes(t.code)),
+    [workbench.tasks, bulkCodes],
+  );
+  const toggleBulkCode = (code: string) => {
+    setBulkCodes((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  };
   const availableLabels = splitLabels(
     [
       ...workbench.project.customLabels,
@@ -1120,6 +1227,15 @@ export function KanbanBoardPanel({
             setSortMode(parseSortMode(next));
           }}
         />
+        <SelectField
+          label="Swimlane (Visual)"
+          placeholder="Tanpa swimlane"
+          value={swimlaneMode}
+          options={swimlaneOptions}
+          onValueChange={(next) => {
+            setSwimlaneMode(parseSwimlaneMode(next));
+          }}
+        />
         {hasFilters && (
           <Button
             variant="quiet"
@@ -1129,12 +1245,45 @@ export function KanbanBoardPanel({
               setAssigneeFilter("ALL");
               setLabelFilter("ALL");
               setSortMode("manual");
+              setSwimlaneMode("NONE");
             }}
           >
             Reset Filter
           </Button>
         )}
       </div>
+
+      {canMutate && selectedBulkTasks.length > 0 && (
+        <div className="bulk-bar" role="region" aria-label="Bilah Edit Massal">
+          <span className="mono">{`${selectedBulkTasks.length} kartu dipilih untuk edit massal`}</span>
+          <div className="row">
+            <Button
+              onClick={() => {
+                setBulkOpen(true);
+              }}
+            >
+              {`Edit Massal (${selectedBulkTasks.length})`}
+            </Button>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setBulkCodes([]);
+              }}
+            >
+              Kosongkan Pilihan
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {swimlaneMode !== "NONE" && (
+        <div className="banner-info" role="status">
+          <p>
+            Mode Swimlane aktif (tampilan visual saja). Memindahkan kartu lintas
+            lane tidak mengubah assignee atau epic secara diam-diam (Q26).
+          </p>
+        </div>
+      )}
 
       {sortMode !== "manual" && (
         <div className="banner-warn" role="status">
@@ -1336,7 +1485,7 @@ export function KanbanBoardPanel({
               role="region"
               aria-label="Pilih Kolom Ponsel"
             >
-              {BOARD_COLUMNS.map((col) => {
+              {visibleColumns.map((col) => {
                 const count = filteredTasks.filter(
                   (t) => t.status === col.id,
                 ).length;
@@ -1359,100 +1508,135 @@ export function KanbanBoardPanel({
               className="kanban-board-scroll"
               aria-label="6 Kolom Kanban"
             >
-              <div className="kanban-grid-6">
-                {BOARD_COLUMNS.map((col) => {
-                  const colTasks = filteredTasks.filter(
-                    (item) => item.status === col.id,
-                  );
-                  const isDropTargetCol =
-                    dragSession !== null && dragSession.targetStatus === col.id;
-                  const colClasses = [
-                    "kanban-column",
-                    mobileColumn === col.id
-                      ? "kanban-column-mobile-active"
-                      : "",
-                    isDropTargetCol ? "kanban-column-drop-target" : "",
-                  ]
-                    .filter((c) => c.length > 0)
-                    .join(" ");
-                  return (
-                    <div
-                      key={col.id}
-                      className={colClasses}
-                      data-drop-column={col.id}
-                    >
-                      <div className="kanban-col-header">
-                        <h2>{col.label}</h2>
-                        <span className="mono">
-                          {col.id === "IN_PROGRESS"
-                            ? `${colTasks.length} / ${workbench.project.wipLimit}`
-                            : `${colTasks.length} tiket`}
-                        </span>
-                      </div>
-                      {colTasks.length === 0 ? (
-                        <p className="quiet kanban-empty-slot">
-                          {isDropTargetCol
-                            ? "Lepaskan kartu di kolom ini"
-                            : "Kolom kosong"}
-                        </p>
-                      ) : (
-                        colTasks.map((item) => {
-                          const showBeforeLine =
-                            dragSession?.slotKey ===
-                            `${col.id}:before:${item.code}`;
-                          const showAfterLine =
-                            dragSession?.slotKey ===
-                            `${col.id}:after:${item.code}`;
-                          return (
-                            <div key={item.id} className="kanban-card-slot">
-                              {showBeforeLine && (
-                                <div
-                                  className="kanban-drop-line"
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <TaskCard
-                                projectId={workbench.project.id}
-                                item={item}
-                                canMutate={canMutate}
-                                canDrag={sortMode === "manual"}
-                                isDragging={dragSession?.taskCode === item.code}
-                                selected={activeTaskCode === item.code}
-                                onSelect={() => {
-                                  setSelectedTask(item.code);
-                                }}
-                                onOpenDetail={() => {
-                                  openDetail(item.code);
-                                }}
-                                onOpenMove={() => {
-                                  setMoveDialog({ taskCode: item.code });
-                                }}
-                                onQuickStatus={(next) => {
-                                  commitMove(item, next);
-                                }}
-                                onStartPointerDrag={startPointerDrag}
-                              />
-                              {showAfterLine && (
-                                <div
-                                  className="kanban-drop-line"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                      {dragSession?.slotKey === `${col.id}:last` &&
-                        colTasks.length > 0 && (
-                          <div
-                            className="kanban-drop-line"
-                            aria-hidden="true"
-                          />
-                        )}
+              {buildSwimlanes(filteredTasks, swimlaneMode).map((lane) => (
+                <div key={lane.key} className="swimlane-section stack">
+                  {lane.label.length > 0 && (
+                    <div className="swimlane-header">
+                      <strong>{lane.label}</strong>
+                      <span className="mono">{`${lane.tasks.length} kartu`}</span>
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+                  <div className="kanban-grid-6">
+                    {visibleColumns.map((col) => {
+                      const colTasks = lane.tasks.filter(
+                        (item) => item.status === col.id,
+                      );
+                      const colLimit = columnLimits[col.id] ?? PAGE_STEP;
+                      const visibleColTasks = colTasks.slice(0, colLimit);
+                      const hiddenCount =
+                        colTasks.length - visibleColTasks.length;
+                      const isDropTargetCol =
+                        dragSession !== null &&
+                        dragSession.targetStatus === col.id;
+                      const colClasses = [
+                        "kanban-column",
+                        mobileColumn === col.id
+                          ? "kanban-column-mobile-active"
+                          : "",
+                        isDropTargetCol ? "kanban-column-drop-target" : "",
+                      ]
+                        .filter((c) => c.length > 0)
+                        .join(" ");
+                      return (
+                        <div
+                          key={`${lane.key}-${col.id}`}
+                          className={colClasses}
+                          data-drop-column={col.id}
+                        >
+                          <div className="kanban-col-header">
+                            <h2>{col.label}</h2>
+                            <span className="mono">
+                              {col.id === "IN_PROGRESS"
+                                ? `${colTasks.length} / ${workbench.project.wipLimit}`
+                                : `${colTasks.length} tiket`}
+                            </span>
+                          </div>
+                          {visibleColTasks.length === 0 ? (
+                            <p className="quiet kanban-empty-slot">
+                              {isDropTargetCol
+                                ? "Lepaskan kartu di kolom ini"
+                                : "Kolom kosong"}
+                            </p>
+                          ) : (
+                            visibleColTasks.map((item) => {
+                              const showBeforeLine =
+                                dragSession?.slotKey ===
+                                `${col.id}:before:${item.code}`;
+                              const showAfterLine =
+                                dragSession?.slotKey ===
+                                `${col.id}:after:${item.code}`;
+                              return (
+                                <div key={item.id} className="kanban-card-slot">
+                                  {showBeforeLine && (
+                                    <div
+                                      className="kanban-drop-line"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <TaskCard
+                                    projectId={workbench.project.id}
+                                    item={item}
+                                    canMutate={canMutate}
+                                    canDrag={sortMode === "manual"}
+                                    isDragging={
+                                      dragSession?.taskCode === item.code
+                                    }
+                                    selected={activeTaskCode === item.code}
+                                    bulkSelected={bulkCodes.includes(item.code)}
+                                    onToggleBulk={() => {
+                                      toggleBulkCode(item.code);
+                                    }}
+                                    onSelect={() => {
+                                      setSelectedTask(item.code);
+                                    }}
+                                    onOpenDetail={() => {
+                                      openDetail(item.code);
+                                    }}
+                                    onOpenMove={() => {
+                                      setMoveDialog({ taskCode: item.code });
+                                    }}
+                                    onQuickStatus={(next) => {
+                                      commitMove(item, next);
+                                    }}
+                                    onStartPointerDrag={startPointerDrag}
+                                  />
+                                  {showAfterLine && (
+                                    <div
+                                      className="kanban-drop-line"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                          {hiddenCount > 0 && (
+                            <Button
+                              variant="quiet"
+                              onClick={() => {
+                                setColumnLimits((prev) => ({
+                                  ...prev,
+                                  [col.id]:
+                                    (prev[col.id] ?? PAGE_STEP) + PAGE_STEP,
+                                }));
+                              }}
+                            >
+                              {`Muat lebih banyak (${hiddenCount} tersisa di kolom)`}
+                            </Button>
+                          )}
+                          {dragSession?.slotKey === `${col.id}:last` &&
+                            visibleColTasks.length > 0 && (
+                              <div
+                                className="kanban-drop-line"
+                                aria-hidden="true"
+                              />
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {cancelledTasks.length > 0 && (
@@ -1498,6 +1682,19 @@ export function KanbanBoardPanel({
             />
           )}
         </div>
+      )}
+
+      {bulkOpen && selectedBulkTasks.length > 0 && (
+        <BulkEditDialog
+          workbench={workbench}
+          selectedTasks={selectedBulkTasks}
+          onClearSelection={() => {
+            setBulkCodes([]);
+          }}
+          onClose={() => {
+            setBulkOpen(false);
+          }}
+        />
       )}
 
       {creating && (

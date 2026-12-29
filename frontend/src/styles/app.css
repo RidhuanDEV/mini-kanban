@@ -795,7 +795,190 @@ textarea.input {
   display: grid;
   align-items: end;
   gap: var(--space-3);
-  grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem) auto;
+  grid-template-columns:
+    minmax(0, 1fr) minmax(11rem, 15rem) minmax(11rem, 15rem)
+    auto;
+}
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-panel);
+  background: var(--color-accent-surface);
+}
+
+.banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-panel);
+  background: var(--color-accent-surface);
+  color: var(--color-text);
+}
+
+.badge-warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem var(--space-2);
+  border: 1px solid var(--color-warn-border);
+  border-radius: var(--radius-control);
+  background: var(--color-warn-surface);
+  color: var(--color-warn);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.swimlane-section {
+  gap: var(--space-3);
+}
+
+.swimlane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-track);
+}
+
+.dag-canvas-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-page);
+  padding: var(--space-2);
+}
+
+.dag-svg {
+  display: block;
+  width: 100%;
+  min-width: 38rem;
+  height: auto;
+}
+
+.dag-edge-done {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.dag-edge-unmet {
+  stroke: var(--color-warn-border);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+
+.dag-node-done {
+  fill: var(--color-accent-surface);
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+}
+
+.dag-node-blocked {
+  fill: var(--color-danger-surface);
+  stroke: var(--color-danger);
+  stroke-width: 1.5;
+}
+
+.dag-node-active {
+  fill: var(--color-surface);
+  stroke: var(--color-control);
+  stroke-width: 1.5;
+}
+
+.dag-node-code {
+  fill: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dag-node-title {
+  fill: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.item-card {
+  padding: var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-page);
+}
+
+.audit-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.audit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-page);
+}
+
+.kpi-grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+}
+
+.kpi-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.kpi-card strong {
+  font-family: var(--font-mono);
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
 }
 
 .kanban-card-slot {

@@ -161,6 +161,17 @@ func (s *Service) CreateProject(ctx context.Context, ownerUserID string, in Crea
 		def := true
 		in.RequireFigcraftOnUI = &def
 	}
+	if in.PolicyProfile, err = validatePolicyProfile(in.PolicyProfile); err != nil {
+		return Project{}, err
+	}
+	bp := DefaultBatchPolicy()
+	if in.BatchPolicy != nil {
+		bp = *in.BatchPolicy
+	}
+	if bp, err = normalizeBatchPolicy(bp, in.PolicyProfile); err != nil {
+		return Project{}, err
+	}
+	in.BatchPolicy = &bp
 	return s.Repo.CreateProject(ctx, ownerUserID, in)
 }
 
@@ -216,6 +227,24 @@ func (s *Service) updateProjectSettingsForProject(ctx context.Context, projectID
 		if in.CustomLabels, err = sanitizeStringList(in.CustomLabels, 30, 40, "customLabels"); err != nil {
 			return Project{}, err
 		}
+	}
+	if in.UpdatePolicyProfile {
+		if in.PolicyProfile, err = validatePolicyProfile(in.PolicyProfile); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.UpdateBatchPolicy && in.BatchPolicy != nil {
+		effProfile := in.PolicyProfile
+		if !in.UpdatePolicyProfile {
+			if wb, wErr := s.Repo.GetWorkbenchForProject(ctx, projectID); wErr == nil {
+				effProfile = wb.Project.PolicyProfile
+			}
+		}
+		normBP, bpErr := normalizeBatchPolicy(*in.BatchPolicy, effProfile)
+		if bpErr != nil {
+			return Project{}, bpErr
+		}
+		in.BatchPolicy = &normBP
 	}
 	if in.ActorLabel == "" {
 		in.ActorLabel = "owner"
@@ -753,6 +782,9 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 	if !slices.Contains([]string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}, in.Status) {
 		return Task{}, fault.New(fault.Invalid, "Invalid target status")
 	}
+	if isColumnDisabled(wb.Project.ColumnConfig, in.Status) {
+		return Task{}, fault.New(fault.Duplicate, "COLUMN_DISABLED: column "+in.Status+" is disabled in project columnConfig; refresh latest board policy")
+	}
 	if err := validatePlacement(in.Placement); err != nil {
 		return Task{}, err
 	}
@@ -898,6 +930,24 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 				return Task{}, fault.New(fault.Duplicate, "BLOCKED_BY_DEPENDENCIES: complete "+strings.Join(unmet, ", ")+" first")
 			}
 		}
+		if wb.Project.PolicyProfile == PolicyProfileStagedApproval && (in.Status == "IN_PROGRESS" || in.Status == "DONE") && current.Status != in.Status {
+			stale := []string{}
+			for _, ap := range wb.Approvals {
+				if ap.Status != ApprovalStatusStale {
+					continue
+				}
+				if ap.ArtifactKind == ApprovalKindMockup && slices.Contains(current.MockupCodes, ap.ArtifactCode) {
+					stale = append(stale, ap.ArtifactKind+":"+ap.ArtifactCode)
+				} else if ap.ArtifactKind == ApprovalKindERD && slices.Contains(current.ErdCodes, ap.ArtifactCode) {
+					stale = append(stale, ap.ArtifactKind+":"+ap.ArtifactCode)
+				} else if ap.ArtifactKind == ApprovalKindDocument {
+					stale = append(stale, ap.ArtifactKind+":"+ap.ArtifactCode)
+				}
+			}
+			if len(stale) > 0 {
+				return Task{}, fault.New(fault.Duplicate, "STALE_APPROVAL: human re-approval required for "+strings.Join(dedupStrings(stale), ", "))
+			}
+		}
 		if (in.Status == "IN_REVIEW" || in.Status == "DONE") && current.Status != in.Status {
 			effFiles := current.TouchedFiles
 			if len(in.TouchedFiles) > 0 {
@@ -994,6 +1044,9 @@ func buildCapsuleFromWorkbench(wb ProjectWorkbench, taskCodeOrID string) (TaskCa
 	}
 	mockups := []MockupArtifact{}
 	for _, mk := range wb.Mockups {
+		if mk.LifecycleStatus == MockupLifecycleArchived {
+			continue
+		}
 		if slices.Contains(target.MockupCodes, mk.Code) {
 			mockups = append(mockups, mk)
 		}

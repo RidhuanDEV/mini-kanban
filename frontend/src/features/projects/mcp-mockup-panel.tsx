@@ -7,6 +7,7 @@ import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import * as schema from "@/core/api/schemas";
 import type { ProjectWorkbench } from "@/core/api/schemas";
+import { DesignMigrationDialog } from "./governance-panels";
 
 const scopeOptions = [
   { id: "read:specs", name: "read:specs (Baca PRD, SRS, ADR aktif & Mockup)" },
@@ -56,9 +57,12 @@ function resolveMcpEndpointUrl(): string {
 export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
   const { notices } = useServices();
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [migrationOpen, setMigrationOpen] = useState(false);
   const createKey = useAction(endpoints.projects.createApiKey);
   const revokeKey = useAction(endpoints.projects.revokeApiKey);
   const saveMockup = useAction(endpoints.projects.upsertMockup);
+  const setLifecycle = useAction(endpoints.projects.setMockupLifecycle);
+  const canEdit = workbench.viewerRole !== "VIEWER";
 
   const keyForm = useAppForm({
     defaultValues: {
@@ -256,7 +260,19 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
         </div>
 
         <div className="panel stack">
-          <h2>Kontrak Mockup FigCraft Lokal (Tanpa Cloud Blob)</h2>
+          <div className="kanban-col-header">
+            <h2>Kontrak Mockup FigCraft Lokal (Tanpa Cloud Blob)</h2>
+            {canEdit && workbench.mockups.length > 0 && (
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setMigrationOpen(true);
+                }}
+              >
+                Migrasi Tautan FigCraft
+              </Button>
+            )}
+          </div>
           <p className="quiet">
             Simpan path file <span className="mono">.figcraft</span> lokal dan
             ID node sehingga AI agent langsung membacanya lewat MCP{" "}
@@ -299,16 +315,63 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
             </mockupForm.Frame>
           </mockupForm.AppForm>
 
-          {workbench.mockups.map((mk) => (
-            <article key={mk.id} className="kanban-card">
-              <div className="kanban-col-header">
-                <span className="mono">{`${mk.code} · v${mk.version}`}</span>
-                <span className="mono">{mk.figcraftUri}</span>
-              </div>
-              <h2>{mk.title}</h2>
-              <p className="mono">{mk.figcraftPath}</p>
-            </article>
-          ))}
+          {workbench.mockups.map((mk) => {
+            const isArchived = mk.lifecycleStatus === "ARCHIVED";
+            return (
+              <article key={mk.id} className="kanban-card">
+                <div className="kanban-col-header">
+                  <span className="mono">{`${mk.code} · v${mk.version} · ${mk.lifecycleStatus}`}</span>
+                  <span className="mono">{mk.figcraftUri}</span>
+                </div>
+                <h2>{mk.title}</h2>
+                <p className="mono">{mk.figcraftPath}</p>
+                {canEdit && (
+                  <div className="row">
+                    <Button
+                      variant="quiet"
+                      disabled={setLifecycle.isPending}
+                      onClick={() => {
+                        setLifecycle.mutate(
+                          {
+                            params: {
+                              id: workbench.project.id,
+                              code: mk.code,
+                            },
+                            body: {
+                              lifecycleStatus: isArchived
+                                ? "ACTIVE"
+                                : "ARCHIVED",
+                            },
+                          },
+                          {
+                            onSuccess: (reply) => {
+                              notices.success(
+                                `${reply.data.code} berstatus ${reply.data.lifecycleStatus}.`,
+                              );
+                            },
+                            onError: (err) => {
+                              notices.danger(describeError(err));
+                            },
+                          },
+                        );
+                      }}
+                    >
+                      {isArchived ? "Aktifkan Kembali" : "Arsipkan Mockup"}
+                    </Button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {migrationOpen && (
+            <DesignMigrationDialog
+              workbench={workbench}
+              onClose={() => {
+                setMigrationOpen(false);
+              }}
+            />
+          )}
 
           <h2>Log Audit Mutasi AI Agent</h2>
           {workbench.auditLogs.length === 0 ? (

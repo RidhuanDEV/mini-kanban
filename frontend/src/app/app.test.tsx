@@ -379,6 +379,80 @@ describe("app", () => {
           },
           plaintextKey: "mk_live_9f3a2c1b_SecretTokenShownOnce123456789012",
         }),
+      [`GET /api/projects/${ID}/automations`]: () =>
+        ok({
+          rules: [],
+          runs: [],
+        }),
+      [`POST /api/projects/${ID}/tasks/bulk`]: () =>
+        ok({
+          dryRun: true,
+          mode: "ATOMIC",
+          appliedCount: 0,
+          conflictCount: 0,
+          rolledBack: false,
+          items: [
+            {
+              taskCode: "TASK-40",
+              ok: true,
+              applied: false,
+              serverVersion: taskItem.version,
+            },
+          ],
+          updatedTasks: [],
+        }),
+      [`POST /api/projects/${ID}/batch-validate`]: () =>
+        ok({
+          allowed: true,
+          policyProfile: "GENERAL",
+          taskCodes: ["TASK-40"],
+          totalSp: 5,
+          maxSp: 21,
+          lightCount: 1,
+          heavyCount: 0,
+          unestimatedCodes: [],
+          violations: [],
+        }),
+      "GET /api/portfolio": () =>
+        ok({
+          totalProjects: 1,
+          totalTasks: 1,
+          activeWipTotal: 0,
+          inFlowWipTotal: 1,
+          blockedTotal: 0,
+          reviewTotal: 1,
+          projects: [
+            {
+              projectId: ID,
+              projectCode: "MK-CORE",
+              projectName: "Mini Kanban Platform",
+              viewerRole: "OWNER",
+              policyProfile: "GENERAL",
+              wipLimit: 3,
+              taskCount: 1,
+              activeWipCount: 0,
+              inFlowWipCount: 1,
+              blockedCount: 0,
+              reviewCount: 1,
+              oldestReviewAgeHrs: 2,
+              staleApprovalsCount: 0,
+            },
+          ],
+          matchingTasks: [
+            {
+              projectId: ID,
+              projectCode: "MK-CORE",
+              projectName: "Mini Kanban Platform",
+              taskCode: "TASK-40",
+              title: "Migrasi Cookie HttpOnly Selesai",
+              status: "IN_REVIEW",
+              priority: "P0",
+              assigneeLabel: "",
+              blockedReason: "",
+              updatedAt: "2026-12-29T10:30:00Z",
+            },
+          ],
+        }),
     });
 
     session.start("fresh");
@@ -491,6 +565,38 @@ describe("app", () => {
       within(labelFilter).getByRole("button", { name: "Semua Label" }),
     );
 
+    // Swimlane selector activates visual-only grouping without silent mutations (MK-16).
+    await userEvent.selectOptions(
+      screen.getByLabelText("Swimlane (Visual)"),
+      "PRIORITY",
+    );
+    expect(
+      await screen.findByText(/Mode Swimlane aktif \(tampilan visual saja\)/),
+    ).toBeVisible();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Swimlane (Visual)"),
+      "NONE",
+    );
+
+    // Multi-select card and run Bulk Edit dry-run preview (MK-15).
+    await userEvent.click(
+      screen.getByRole("button", { name: "Pilih TASK-40 untuk edit massal" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit Massal (1)" }),
+    );
+    const bulkDlg = await screen.findByRole("dialog", {
+      name: "Edit Massal (1 Kartu Terpilih)",
+    });
+    await userEvent.click(
+      within(bulkDlg).getByRole("button", { name: "Pratinjau (Dry-Run)" }),
+    );
+    expect(await within(bulkDlg).findByText("SIAP TERAPKAN")).toBeVisible();
+    await userEvent.click(
+      within(bulkDlg).getByRole("button", { name: "Tutup" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+
     // CreateTaskDialog prefills project defaultDodTemplate lines.
     await userEvent.click(screen.getByRole("button", { name: "Buat Tiket" }));
     const createDialog = await screen.findByRole("dialog", {
@@ -522,6 +628,22 @@ describe("app", () => {
       await screen.findByRole("heading", {
         name: "Requirement Traceability Matrix (RTM)",
       }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Validator Batch & Profil Kebijakan (MK-10)",
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Graf Dependensi Kartu DAG (MK-11)",
+      }),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Validasi Batch Terpilih" }),
+    );
+    expect(
+      await screen.findByText(/LULUS \(GENERAL\): 5 \/ 21 SP/),
     ).toBeVisible();
     expect(await screen.findByText("Sprint 1 Foundation")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
@@ -560,6 +682,31 @@ describe("app", () => {
     );
     expect(
       await screen.findByText("# PROGRESS — Mini Kanban Platform (MK-CORE)"),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Persetujuan Revisi Artefak — Human Only (MK-11)",
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Kolom Tersuai & Pemetaan Status (MK-17)",
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Otomasi Aturan, Simulasi & Anti-Loop (MK-18)",
+      }),
+    ).toBeVisible();
+    expect(await accessibilityProblems()).toEqual([]);
+
+    // Navigate to Portfolio route (/portfolio, MK-19) and verify zero a11y violations.
+    await router.navigate({ to: "/portfolio" });
+    expect(
+      await screen.findByRole("heading", { name: "Portfolio Lintas Proyek" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText("MK-CORE — Mini Kanban Platform"),
     ).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
   });
