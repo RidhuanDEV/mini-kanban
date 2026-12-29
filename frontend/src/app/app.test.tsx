@@ -313,16 +313,37 @@ describe("app", () => {
         if (parsed.success) {
           taskItem = {
             ...taskItem,
+            status: parsed.data.status,
             title: parsed.data.title ?? taskItem.title,
             descriptionMd: parsed.data.descriptionMd ?? taskItem.descriptionMd,
             acceptanceCriteriaMd:
               parsed.data.acceptanceCriteriaMd ?? taskItem.acceptanceCriteriaMd,
             labels: parsed.data.labels ?? taskItem.labels,
+            frCodes: parsed.data.frCodes ?? taskItem.frCodes,
+            adrCodes: parsed.data.adrCodes ?? taskItem.adrCodes,
+            mockupCodes: parsed.data.mockupCodes ?? taskItem.mockupCodes,
+            touchedFiles: parsed.data.touchedFiles ?? taskItem.touchedFiles,
+            verificationSummary:
+              parsed.data.verificationSummary ?? taskItem.verificationSummary,
             version: taskItem.version + 1,
           };
         }
         return ok(taskItem);
       },
+      [`GET /api/projects/${ID}/tasks/TASK-40/comments`]: () => ok([]),
+      [`POST /api/projects/${ID}/tasks/TASK-40/comments`]: () =>
+        ok({
+          id: ID,
+          projectId: ID,
+          taskId: ID,
+          taskCode: "TASK-40",
+          authorUserId: ID,
+          authorLabel: ME.email,
+          kind: "COMMENT",
+          bodyMd: "Cek dependensi @lead@example.test",
+          mentions: ["lead@example.test"],
+          createdAt: "2026-12-29T10:30:00Z",
+        }),
       [`GET /api/projects/${ID}/tasks/TASK-40/capsule`]: () =>
         ok({
           task: taskItem,
@@ -378,7 +399,7 @@ describe("app", () => {
     expect(screen.getByText("Use HttpOnly cookie")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
 
-    // Edit title, descriptionMd, acceptanceCriteriaMd, and labels in TaskDetailDialog.
+    // Edit title, descriptionMd, acceptanceCriteriaMd, dependencies, and labels in TaskDetailDialog.
     await userEvent.click(screen.getByRole("button", { name: "Ubah Detail" }));
     const editDialog = await screen.findByRole("dialog");
     const editTitle = await within(editDialog).findByLabelText("Judul Tiket");
@@ -402,6 +423,60 @@ describe("app", () => {
     expect(await accessibilityProblems()).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Tutup" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    // MoveTaskDialog (keyboard/menu alternative to drag-and-drop) rejects empty evidence on IN_REVIEW and accepts real evidence.
+    await userEvent.click(screen.getByRole("button", { name: "Pindahkan" }));
+    const moveDlg = await screen.findByRole("dialog", {
+      name: "Pindahkan TASK-40",
+    });
+    await userEvent.selectOptions(
+      within(moveDlg).getByLabelText(/Status Tujuan/),
+      "IN_REVIEW",
+    );
+    await userEvent.click(
+      within(moveDlg).getByRole("button", { name: "Simpan Perpindahan" }),
+    );
+    expect(
+      await within(moveDlg).findByText(
+        /Isi file kode yang disentuh dan ringkasan verifikasi nyata/,
+      ),
+    ).toBeVisible();
+    await userEvent.type(
+      within(moveDlg).getByLabelText(/Ringkasan Verifikasi Nyata/),
+      "Vitest & Playwright PASS",
+    );
+    await userEvent.click(
+      within(moveDlg).getByRole("button", { name: "Simpan Perpindahan" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(
+      (await screen.findAllByText("TASK-40 dipindahkan ke IN_REVIEW.")).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Urungkan" })).toBeVisible();
+
+    // Sort mode switches out of manual and offers 1-click return to manual order.
+    await userEvent.selectOptions(
+      screen.getByLabelText("Urutan kartu"),
+      "priority",
+    );
+    expect(
+      await screen.findByRole("button", { name: "Gunakan urutan manual" }),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Gunakan urutan manual" }),
+    );
+
+    // Search filter narrows board by code/title.
+    const searchInput = screen.getByLabelText("Cari kode atau judul");
+    await userEvent.type(searchInput, "TIDAK-ADA-999");
+    expect(
+      await screen.findByText("Tidak ada kartu cocok dengan filter saat ini"),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Reset Filter" })[0] ?? searchInput,
+    );
 
     // Label filter bar filters tasks accurately.
     const labelFilter = screen.getByRole("region", { name: "Filter Label" });

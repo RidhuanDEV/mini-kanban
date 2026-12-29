@@ -777,3 +777,109 @@ textarea.input {
   border-radius: var(--radius-control);
   background: var(--color-page);
 }
+
+/* Interactive Kanban Board: Drag-and-drop, Toolbar, Mobile Switcher & Comments */
+.button-drag-handle {
+  flex: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  color: var(--color-text-quiet);
+}
+
+.button-drag-handle:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.kanban-toolbar {
+  display: grid;
+  align-items: end;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem) auto;
+}
+
+.kanban-card-slot {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.kanban-card-dragging {
+  opacity: 0.55;
+  border-style: dashed;
+  border-color: var(--color-accent);
+}
+
+.kanban-column-drop-target {
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -2px;
+}
+
+.kanban-drop-line {
+  height: 4px;
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+}
+
+.kanban-empty-slot {
+  padding: var(--space-4) var(--space-2);
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-control);
+  text-align: center;
+}
+
+.kanban-mobile-switcher {
+  display: none;
+}
+
+.comment-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comment-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-page);
+}
+
+.comment-item p {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+@media (width < 48rem) {
+  .kanban-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kanban-mobile-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .kanban-board-scroll {
+    overflow-x: visible;
+  }
+
+  .kanban-grid-6 {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .kanban-column:not(.kanban-column-mobile-active) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kanban-card-dragging {
+    transition: none;
+  }
+}

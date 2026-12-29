@@ -105,15 +105,28 @@ type SprintVelocityPoint struct {
 }
 
 type SprintMetrics struct {
-	ActiveSprintCode string                `json:"activeSprintCode"`
-	TotalPoints      int                   `json:"totalPoints"`
-	CompletedPoints  int                   `json:"completedPoints"`
-	RemainingPoints  int                   `json:"remainingPoints"`
-	AvgCycleTimeHrs  float64               `json:"avgCycleTimeHrs"`
-	RefactorRatioPct float64               `json:"refactorRatioPct"`
-	RtmCoveragePct   float64               `json:"rtmCoveragePct"`
-	Burndown         []BurndownPoint       `json:"burndown"`
-	Velocity         []SprintVelocityPoint `json:"velocity"`
+	ActiveSprintCode     string                `json:"activeSprintCode"`
+	TotalPoints          int                   `json:"totalPoints"`
+	CompletedPoints      int                   `json:"completedPoints"`
+	RemainingPoints      int                   `json:"remainingPoints"`
+	AvgCycleTimeHrs      float64               `json:"avgCycleTimeHrs"`
+	CycleTimeP50Hrs      float64               `json:"cycleTimeP50Hrs"`
+	CycleTimeP85Hrs      float64               `json:"cycleTimeP85Hrs"`
+	CycleTimeSampleSize  int                   `json:"cycleTimeSampleSize"`
+	ActiveWipCount       int                   `json:"activeWipCount"`
+	InFlowWipCount       int                   `json:"inFlowWipCount"`
+	BlockedCount         int                   `json:"blockedCount"`
+	ReviewCount          int                   `json:"reviewCount"`
+	OldestReviewAgeHrs   float64               `json:"oldestReviewAgeHrs"`
+	OldestBlockedAgeHrs  float64               `json:"oldestBlockedAgeHrs"`
+	CompletedUniqueCount int                   `json:"completedUniqueCount"`
+	CompletedEventsCount int                   `json:"completedEventsCount"`
+	ReopenEventsCount    int                   `json:"reopenEventsCount"`
+	CancelledCount       int                   `json:"cancelledCount"`
+	RefactorRatioPct     float64               `json:"refactorRatioPct"`
+	RtmCoveragePct       float64               `json:"rtmCoveragePct"`
+	Burndown             []BurndownPoint       `json:"burndown"`
+	Velocity             []SprintVelocityPoint `json:"velocity"`
 }
 
 type RTMRow struct {

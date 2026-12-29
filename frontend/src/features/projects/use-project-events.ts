@@ -42,12 +42,34 @@ function backoffDelay(attempt: number): number {
   return base + jitter;
 }
 
-export function useProjectEvents(projectId: string): LiveStatus {
+export interface LiveEventsState {
+  readonly status: LiveStatus;
+  readonly pendingWhilePaused: boolean;
+}
+
+export function useProjectEvents(
+  projectId: string,
+  paused = false,
+): LiveEventsState {
   const { api } = useServices();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<LiveStatus>("connecting");
+  const [pendingWhilePaused, setPendingWhilePaused] = useState(false);
+  const pausedRef = useRef<boolean>(paused);
+  const pendingRef = useRef<boolean>(false);
   const lastIdRef = useRef<string>("");
+  const lastSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (!paused && pendingRef.current) {
+      pendingRef.current = false;
+      setPendingWhilePaused(false);
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["comments"] });
+    }
+  }, [paused, queryClient]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -56,6 +78,8 @@ export function useProjectEvents(projectId: string): LiveStatus {
     let controller = new AbortController();
 
     lastIdRef.current = "";
+    lastSeqRef.current = 0;
+    pendingRef.current = false;
 
     const isMounted = (): boolean => mountedRef.current;
 
@@ -69,6 +93,32 @@ export function useProjectEvents(projectId: string): LiveStatus {
       timer = setTimeout(() => {
         void connect();
       }, delay);
+    }
+
+    function handleFrame(frame: ParsedFrame): void {
+      if (frame.id.length > 0) {
+        const parsedSeq = Number.parseInt(frame.id, 10);
+        if (Number.isFinite(parsedSeq) && parsedSeq <= lastSeqRef.current) {
+          return;
+        }
+        if (Number.isFinite(parsedSeq)) {
+          lastSeqRef.current = parsedSeq;
+        }
+        lastIdRef.current = frame.id;
+      }
+      if (
+        frame.event !== "project_update" &&
+        frame.event !== "snapshot_required"
+      ) {
+        return;
+      }
+      if (pausedRef.current) {
+        pendingRef.current = true;
+        setPendingWhilePaused(true);
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["comments"] });
     }
 
     async function readStream(body: ReadableStream<Uint8Array>): Promise<void> {
@@ -86,17 +136,8 @@ export function useProjectEvents(projectId: string): LiveStatus {
         buffer = parts.pop() ?? "";
         for (const block of parts) {
           const frame = parseSseChunk(block);
-          if (frame === null) {
-            continue;
-          }
-          if (frame.id.length > 0) {
-            lastIdRef.current = frame.id;
-          }
-          if (
-            frame.event === "project_update" ||
-            frame.event === "snapshot_required"
-          ) {
-            void queryClient.invalidateQueries({ queryKey: ["projects"] });
+          if (frame !== null) {
+            handleFrame(frame);
           }
         }
       }
@@ -147,5 +188,5 @@ export function useProjectEvents(projectId: string): LiveStatus {
     };
   }, [api, projectId, queryClient]);
 
-  return status;
+  return { status, pendingWhilePaused };
 }

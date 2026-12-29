@@ -151,7 +151,7 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 		t.Fatalf("null-id notification: status=%d body=%q", status, string(body))
 	}
 
-	// 5. tools/list returns 16 tools including Agile Scrum, Living ERD, API contracts, RTM/metrics, update_project_settings, zero projectId/tenantId.
+	// 5. tools/list returns 17 tools including Agile Scrum, Living ERD, API contracts, RTM/metrics, update_project_settings, add_task_comment, zero projectId/tenantId.
 	status, body, _ = postMCP(t, client, mcpURL, fullKey.PlaintextKey, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 	listEnv := decodeRPC(t, status, body)
 	var toolsRes struct {
@@ -165,8 +165,8 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	if err = json.Unmarshal(listEnv.Result, &toolsRes); err != nil {
 		t.Fatal(err)
 	}
-	if len(toolsRes.Tools) != 16 {
-		t.Fatalf("expected 16 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 17 {
+		t.Fatalf("expected 17 tools, got %d", len(toolsRes.Tools))
 	}
 	toolNames := make([]string, 0, len(toolsRes.Tools))
 	for _, tool := range toolsRes.Tools {
@@ -180,7 +180,7 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"create_task", "upsert_mockup", "claim_and_get_task_capsule", "update_task_progress",
-		"supersede_adr_and_analyze_impact", "sync_git_commits", "export_progress_markdown",
+		"add_task_comment", "supersede_adr_and_analyze_impact", "sync_git_commits", "export_progress_markdown",
 		"upsert_erd_entity", "upsert_api_contract", "manage_scrum_planning", "get_traceability_and_metrics",
 		"update_project_settings",
 	} {

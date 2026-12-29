@@ -27,7 +27,7 @@ func (p *PostgresRepository) ListProjects(ctx context.Context, userID string) ([
 	rows, err := p.pool.Query(ctx, `
 		SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 		       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-		       default_dod_template, lease_ttl_minutes, custom_labels,
+		       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
 		       created_at, updated_at,
 		       (SELECT count(*) FROM mk_tasks t WHERE t.project_id = mk_projects.id),
 		       (SELECT count(*) FROM mk_adrs a WHERE a.project_id = mk_projects.id AND a.status = 'ACCEPTED'),
@@ -48,7 +48,7 @@ func (p *PostgresRepository) ListProjects(ctx context.Context, userID string) ([
 		var dodB, labelsB []byte
 		if err = rows.Scan(&item.ID, &item.OwnerUserID, &item.Code, &item.Name, &item.Description, &item.WipLimit,
 			&item.FigcraftDir, &item.RequireFigcraftOnUI, &item.RepoURL, &item.DefaultBranch,
-			&dodB, &item.LeaseTTLMinutes, &labelsB,
+			&dodB, &item.LeaseTTLMinutes, &labelsB, &item.OrderVersion,
 			&item.CreatedAt, &item.UpdatedAt, &item.TaskCount, &item.ActiveADRs, &item.DriftCount); err != nil {
 			return nil, fault.DB(err)
 		}
@@ -82,11 +82,11 @@ func (p *PostgresRepository) CreateProject(ctx context.Context, ownerUserID stri
 		err := tx.QueryRow(ctx, `
 			INSERT INTO mk_projects (owner_user_id, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels)
 			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb)
-			RETURNING id::text, owner_user_id::text, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels, created_at, updated_at`,
+			RETURNING id::text, owner_user_id::text, code, name, description, wip_limit, figcraft_dir, require_figcraft_on_ui, repo_url, default_branch, default_dod_template, lease_ttl_minutes, custom_labels, order_version, created_at, updated_at`,
 			ownerUserID, in.Code, in.Name, in.Description, in.WipLimit, in.FigcraftDir, reqUI, in.RepoURL, in.DefaultBranch, string(dodB), in.LeaseTTLMinutes, string(labelsB),
 		).Scan(&created.ID, &created.OwnerUserID, &created.Code, &created.Name, &created.Description, &created.WipLimit,
 			&created.FigcraftDir, &created.RequireFigcraftOnUI, &created.RepoURL, &created.DefaultBranch,
-			&outDodB, &created.LeaseTTLMinutes, &outLabelsB, &created.CreatedAt, &created.UpdatedAt)
+			&outDodB, &created.LeaseTTLMinutes, &outLabelsB, &created.OrderVersion, &created.CreatedAt, &created.UpdatedAt)
 		if err != nil {
 			return fault.DB(err)
 		}
@@ -148,12 +148,12 @@ func (p *PostgresRepository) UpdateProjectSettings(ctx context.Context, projectI
 		if err := tx.QueryRow(ctx, `
 			SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 			       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-			       default_dod_template, lease_ttl_minutes, custom_labels,
+			       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
 			       created_at, updated_at
 			FROM mk_projects WHERE id = $1::uuid FOR UPDATE`, projectID,
 		).Scan(&out.ID, &out.OwnerUserID, &out.Code, &out.Name, &out.Description, &out.WipLimit,
 			&out.FigcraftDir, &out.RequireFigcraftOnUI, &out.RepoURL, &out.DefaultBranch,
-			&dodB, &out.LeaseTTLMinutes, &labelsB, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			&dodB, &out.LeaseTTLMinutes, &labelsB, &out.OrderVersion, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fault.New(fault.Missing, "Project not found")
 			}
@@ -232,7 +232,7 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 	err := p.pool.QueryRow(ctx, `
 		SELECT id::text, owner_user_id::text, code, name, description, wip_limit,
 		       figcraft_dir, require_figcraft_on_ui, repo_url, default_branch,
-		       default_dod_template, lease_ttl_minutes, custom_labels,
+		       default_dod_template, lease_ttl_minutes, custom_labels, order_version,
 		       created_at, updated_at,
 		       (SELECT count(*) FROM mk_tasks t WHERE t.project_id = mk_projects.id),
 		       (SELECT count(*) FROM mk_adrs a WHERE a.project_id = mk_projects.id AND a.status = 'ACCEPTED'),
@@ -240,7 +240,7 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 		FROM mk_projects WHERE id = $1::uuid`, projectID,
 	).Scan(&wb.Project.ID, &wb.Project.OwnerUserID, &wb.Project.Code, &wb.Project.Name, &wb.Project.Description, &wb.Project.WipLimit,
 		&wb.Project.FigcraftDir, &wb.Project.RequireFigcraftOnUI, &wb.Project.RepoURL, &wb.Project.DefaultBranch,
-		&dodB, &wb.Project.LeaseTTLMinutes, &labelsB,
+		&dodB, &wb.Project.LeaseTTLMinutes, &labelsB, &wb.Project.OrderVersion,
 		&wb.Project.CreatedAt, &wb.Project.UpdatedAt, &wb.Project.TaskCount, &wb.Project.ActiveADRs, &wb.Project.DriftCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectWorkbench{}, fault.New(fault.Missing, "Project not found")
@@ -349,6 +349,27 @@ func (p *PostgresRepository) GetWorkbenchForProject(ctx context.Context, project
 	if err = p.loadScrumAndSpecs(ctx, &wb); err != nil {
 		return ProjectWorkbench{}, err
 	}
+	wb.StatusEvents = []TaskStatusEvent{}
+	evRows, err := p.pool.Query(ctx, `
+		SELECT id, project_id::text, task_id::text, task_code, from_status, to_status, reason, actor_label, created_at
+		FROM mk_task_status_events
+		WHERE project_id = $1::uuid
+		ORDER BY created_at DESC, id DESC LIMIT 200`, projectID)
+	if err != nil {
+		return ProjectWorkbench{}, fault.DB(err)
+	}
+	for evRows.Next() {
+		var ev TaskStatusEvent
+		if err = evRows.Scan(&ev.ID, &ev.ProjectID, &ev.TaskID, &ev.TaskCode, &ev.FromStatus, &ev.ToStatus, &ev.Reason, &ev.ActorLabel, &ev.CreatedAt); err != nil {
+			evRows.Close()
+			return ProjectWorkbench{}, fault.DB(err)
+		}
+		wb.StatusEvents = append(wb.StatusEvents, ev)
+	}
+	evRows.Close()
+	if err = evRows.Err(); err != nil {
+		return ProjectWorkbench{}, fault.DB(err)
+	}
 	wb.Metrics = computeSprintMetrics(wb)
 	wb.RTM = computeRTM(wb)
 
@@ -394,11 +415,12 @@ type queryRunner interface {
 func (p *PostgresRepository) loadTasks(ctx context.Context, q queryRunner, projectID string) ([]Task, error) {
 	rows, err := q.Query(ctx, `
 		SELECT id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md,
-		       status, priority, drift_status, blocked_reason, version, claimed_by_agent, lease_expires_at,
+		       status, priority, drift_status, blocked_reason, version, position, reopen_count, status_changed_at, reviewer_label,
+		       claimed_by_agent, lease_expires_at,
 		       COALESCE(assignee_user_id::text,''), assignee_label,
 		       epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, started_at, completed_at,
 		       fr_codes, adr_codes, mockup_codes, labels, touched_files, verification_summary, git_commit_sha, updated_at
-		FROM mk_tasks WHERE project_id = $1::uuid ORDER BY created_at ASC`, projectID)
+		FROM mk_tasks WHERE project_id = $1::uuid ORDER BY position ASC, created_at ASC, id ASC`, projectID)
 	if err != nil {
 		return nil, fault.DB(err)
 	}
@@ -407,7 +429,7 @@ func (p *PostgresRepository) loadTasks(ctx context.Context, q queryRunner, proje
 	for rows.Next() {
 		var t Task
 		var depB, erdB, apiB, dodB, frB, adrB, mockB, lblB, fileB []byte
-		if err = rows.Scan(&t.ID, &t.ProjectID, &t.Code, &t.TaskType, &t.Title, &t.DescriptionMd, &t.AcceptanceCriteriaMd, &t.Status, &t.Priority, &t.DriftStatus, &t.BlockedReason, &t.Version, &t.ClaimedByAgent, &t.LeaseExpiresAt, &t.AssigneeUserID, &t.AssigneeLabel, &t.EpicCode, &t.SprintCode, &t.StoryPoints, &depB, &erdB, &apiB, &dodB, &t.StartedAt, &t.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &t.VerificationSummary, &t.GitCommitSha, &t.UpdatedAt); err != nil {
+		if err = rows.Scan(&t.ID, &t.ProjectID, &t.Code, &t.TaskType, &t.Title, &t.DescriptionMd, &t.AcceptanceCriteriaMd, &t.Status, &t.Priority, &t.DriftStatus, &t.BlockedReason, &t.Version, &t.Position, &t.ReopenCount, &t.StatusChangedAt, &t.ReviewerLabel, &t.ClaimedByAgent, &t.LeaseExpiresAt, &t.AssigneeUserID, &t.AssigneeLabel, &t.EpicCode, &t.SprintCode, &t.StoryPoints, &depB, &erdB, &apiB, &dodB, &t.StartedAt, &t.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &t.VerificationSummary, &t.GitCommitSha, &t.UpdatedAt); err != nil {
 			return nil, fault.DB(err)
 		}
 		t.DependsOnCodes, t.ErdCodes, t.ApiCodes, t.DodChecklist = []string{}, []string{}, []string{}, []ChecklistItem{}
@@ -642,7 +664,11 @@ func (p *PostgresRepository) AcceptADRAndApplyImpact(ctx context.Context, projec
 						return fault.DB(err)
 					}
 					var seq int
-					if err = tx.QueryRow(ctx, `UPDATE mk_projects SET next_task_seq = next_task_seq + 1 WHERE id = $1::uuid RETURNING next_task_seq - 1`, projectID).Scan(&seq); err != nil {
+					if err = tx.QueryRow(ctx, `UPDATE mk_projects SET next_task_seq = next_task_seq + 1, order_version = order_version + 1 WHERE id = $1::uuid RETURNING next_task_seq - 1`, projectID).Scan(&seq); err != nil {
+						return fault.DB(err)
+					}
+					var nextPos int64
+					if err = tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + $2 FROM mk_tasks WHERE project_id = $1::uuid AND status = 'BACKLOG'`, projectID, PositionStep).Scan(&nextPos); err != nil {
 						return fault.DB(err)
 					}
 					refCode := fmt.Sprintf("TASK-%d", seq)
@@ -653,16 +679,31 @@ func (p *PostgresRepository) AcceptADRAndApplyImpact(ctx context.Context, projec
 					title := fmt.Sprintf("Refactor %s: migrasi %s ke %s (%s)", existing.Code, oldADR.Code, adr.Code, adr.Title)
 					desc := fmt.Sprintf("Tiket REFACTOR otomatis akibat perubahan ADR %s -> %s dari tiket %s.", oldADR.Code, adr.Code, existing.Code)
 					ac := fmt.Sprintf("Patuhi %s dan bersihkan ketergantungan pada %s.", adr.Code, oldADR.Code)
-					if _, err = tx.Exec(ctx, `
-						INSERT INTO mk_tasks (project_id, code, task_type, title, description_md, acceptance_criteria_md, status, priority, source_impact_report_id, fr_codes, adr_codes, mockup_codes, touched_files)
-						VALUES ($1::uuid, $2, 'REFACTOR', $3, $4, $5, 'BACKLOG', 'P0', $6::uuid, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb)`,
-						projectID, refCode, title, desc, ac, reportID, string(frB), string(adrB), string(mockB), string(fileB)); err != nil {
+					var refTaskID string
+					if err = tx.QueryRow(ctx, `
+						INSERT INTO mk_tasks (project_id, code, task_type, title, description_md, acceptance_criteria_md, status, priority, position, source_impact_report_id, fr_codes, adr_codes, mockup_codes, touched_files)
+						VALUES ($1::uuid, $2, 'REFACTOR', $3, $4, $5, 'BACKLOG', 'P0', $6, $7::uuid, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb)
+						RETURNING id::text`,
+						projectID, refCode, title, desc, ac, nextPos, reportID, string(frB), string(adrB), string(mockB), string(fileB)).Scan(&refTaskID); err != nil {
+						return fault.DB(err)
+					}
+					if _, err = tx.Exec(ctx, `INSERT INTO mk_task_status_events (project_id, task_id, task_code, from_status, to_status, reason, actor_label) VALUES ($1::uuid, $2::uuid, $3, 'CREATED', 'BACKLOG', $4, $5)`, projectID, refTaskID, refCode, "Auto-spawned by "+adr.Code, actorLabel); err != nil {
 						return fault.DB(err)
 					}
 					outcome.SpawnedTaskCodes = append(outcome.SpawnedTaskCodes, refCode)
 				case "IN_PROGRESS":
 					reason := fmt.Sprintf("BLOCKED_BY_ADR_SUPERSESSION: %s digantikan oleh %s", oldADR.Code, adr.Code)
-					if _, err = tx.Exec(ctx, `UPDATE mk_tasks SET status = 'BLOCKED', drift_status = 'ADR_OUTDATED', blocked_reason = $2, claimed_by_agent = '', lease_expires_at = NULL, version = version + 1, updated_at = now() WHERE id = $1::uuid`, existing.ID, reason); err != nil {
+					var nextBlockedPos int64
+					if err = tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + $2 FROM mk_tasks WHERE project_id = $1::uuid AND status = 'BLOCKED'`, projectID, PositionStep).Scan(&nextBlockedPos); err != nil {
+						return fault.DB(err)
+					}
+					if _, err = tx.Exec(ctx, `UPDATE mk_tasks SET status = 'BLOCKED', drift_status = 'ADR_OUTDATED', blocked_reason = $2, claimed_by_agent = '', lease_expires_at = NULL, position = $3, status_changed_at = now(), version = version + 1, updated_at = now() WHERE id = $1::uuid`, existing.ID, reason, nextBlockedPos); err != nil {
+						return fault.DB(err)
+					}
+					if _, err = tx.Exec(ctx, `UPDATE mk_projects SET order_version = order_version + 1 WHERE id = $1::uuid`, projectID); err != nil {
+						return fault.DB(err)
+					}
+					if _, err = tx.Exec(ctx, `INSERT INTO mk_task_status_events (project_id, task_id, task_code, from_status, to_status, reason, actor_label) VALUES ($1::uuid, $2::uuid, $3, 'IN_PROGRESS', 'BLOCKED', $4, $5)`, projectID, existing.ID, existing.Code, reason, actorLabel); err != nil {
 						return fault.DB(err)
 					}
 					outcome.BlockedTaskCodes = append(outcome.BlockedTaskCodes, existing.Code)
@@ -694,10 +735,14 @@ func (p *PostgresRepository) CreateTask(ctx context.Context, projectID string, i
 	var out Task
 	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
 		var seq int
-		if err := tx.QueryRow(ctx, `UPDATE mk_projects SET next_task_seq = next_task_seq + 1 WHERE id = $1::uuid RETURNING next_task_seq - 1`, projectID).Scan(&seq); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE mk_projects SET next_task_seq = next_task_seq + 1, order_version = order_version + 1 WHERE id = $1::uuid RETURNING next_task_seq - 1`, projectID).Scan(&seq); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fault.New(fault.Missing, "Project not found")
 			}
+			return fault.DB(err)
+		}
+		var nextPos int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + $3 FROM mk_tasks WHERE project_id = $1::uuid AND status = $2`, projectID, in.Status, PositionStep).Scan(&nextPos); err != nil {
 			return fault.DB(err)
 		}
 		code := fmt.Sprintf("TASK-%d", seq)
@@ -715,11 +760,11 @@ func (p *PostgresRepository) CreateTask(ctx context.Context, projectID string, i
 		dodClean := cloneChecklist(in.DodChecklist)
 		dodB, _ := json.Marshal(dodClean)
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO mk_tasks (project_id, code, task_type, title, description_md, acceptance_criteria_md, status, priority, assignee_user_id, assignee_label, epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, fr_codes, adr_codes, mockup_codes, labels)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21::jsonb)
-			RETURNING id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md, status, priority, drift_status, version, COALESCE(assignee_user_id::text,''), assignee_label, epic_code, sprint_code, story_points, updated_at`,
-			projectID, code, in.TaskType, in.Title, in.DescriptionMd, in.AcceptanceCriteriaMd, in.Status, in.Priority, assigneePtr, in.AssigneeLabel, in.EpicCode, in.SprintCode, in.StoryPoints, string(depB), string(erdB), string(apiB), string(dodB), string(frB), string(adrB), string(mockB), string(lblB),
-		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.Version, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &out.UpdatedAt); err != nil {
+			INSERT INTO mk_tasks (project_id, code, task_type, title, description_md, acceptance_criteria_md, status, priority, position, assignee_user_id, assignee_label, epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, fr_codes, adr_codes, mockup_codes, labels)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21::jsonb, $22::jsonb)
+			RETURNING id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md, status, priority, drift_status, version, position, reopen_count, status_changed_at, reviewer_label, COALESCE(assignee_user_id::text,''), assignee_label, epic_code, sprint_code, story_points, updated_at`,
+			projectID, code, in.TaskType, in.Title, in.DescriptionMd, in.AcceptanceCriteriaMd, in.Status, in.Priority, nextPos, assigneePtr, in.AssigneeLabel, in.EpicCode, in.SprintCode, in.StoryPoints, string(depB), string(erdB), string(apiB), string(dodB), string(frB), string(adrB), string(mockB), string(lblB),
+		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.Version, &out.Position, &out.ReopenCount, &out.StatusChangedAt, &out.ReviewerLabel, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &out.UpdatedAt); err != nil {
 			return fault.DB(err)
 		}
 		out.DependsOnCodes = dedupStrings(in.DependsOnCodes)
@@ -731,6 +776,9 @@ func (p *PostgresRepository) CreateTask(ctx context.Context, projectID string, i
 		out.MockupCodes = dedupStrings(in.MockupCodes)
 		out.Labels = dedupStrings(in.Labels)
 		out.TouchedFiles = []string{}
+		if _, err := tx.Exec(ctx, `INSERT INTO mk_task_status_events (project_id, task_id, task_code, from_status, to_status, reason, actor_label) VALUES ($1::uuid, $2::uuid, $3, 'CREATED', $4, 'Created', $5)`, projectID, out.ID, code, in.Status, actorLabel); err != nil {
+			return fault.DB(err)
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'task.create', $4, $5, $6)`, projectID, apiKeyPrefix, actorLabel, code, in.Status, in.Title)
 		return fault.DB(err)
 	})
@@ -740,17 +788,25 @@ func (p *PostgresRepository) CreateTask(ctx context.Context, projectID string, i
 func (p *PostgresRepository) ClaimTaskLease(ctx context.Context, projectID string, taskCodeOrID string, agentLabel string, apiKeyID string, apiKeyPrefix string, leaseUntil time.Time) (Task, error) {
 	var out Task
 	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
+		var wipLimit int
+		if err := tx.QueryRow(ctx, `SELECT wip_limit FROM mk_projects WHERE id = $1::uuid FOR UPDATE`, projectID).Scan(&wipLimit); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fault.New(fault.Missing, "Project not found")
+			}
+			return fault.DB(err)
+		}
 		var depB, erdB, apiB, dodB, frB, adrB, mockB, lblB, fileB []byte
 		upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
 		err := tx.QueryRow(ctx, `
 			SELECT id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md,
-			       status, priority, drift_status, blocked_reason, version, claimed_by_agent, lease_expires_at,
+			       status, priority, drift_status, blocked_reason, version, position, reopen_count, status_changed_at, reviewer_label,
+			       claimed_by_agent, lease_expires_at,
 			       COALESCE(assignee_user_id::text,''), assignee_label,
 			       epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, started_at, completed_at,
 			       fr_codes, adr_codes, mockup_codes, labels, touched_files, verification_summary, git_commit_sha, updated_at
 			FROM mk_tasks WHERE project_id = $1::uuid AND (id::text = $2 OR code = $3) FOR UPDATE`,
 			projectID, taskCodeOrID, upper,
-		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.BlockedReason, &out.Version, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &depB, &erdB, &apiB, &dodB, &out.StartedAt, &out.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &out.VerificationSummary, &out.GitCommitSha, &out.UpdatedAt)
+		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.BlockedReason, &out.Version, &out.Position, &out.ReopenCount, &out.StatusChangedAt, &out.ReviewerLabel, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &depB, &erdB, &apiB, &dodB, &out.StartedAt, &out.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &out.VerificationSummary, &out.GitCommitSha, &out.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fault.New(fault.Missing, "Task not found")
 		}
@@ -767,65 +823,42 @@ func (p *PostgresRepository) ClaimTaskLease(ctx context.Context, projectID strin
 		if out.LeaseExpiresAt != nil && out.LeaseExpiresAt.After(now) && out.ClaimedByAgent != "" && out.ClaimedByAgent != agentLabel {
 			return fault.New(fault.Duplicate, fmt.Sprintf("Task lease active by %s until %s", out.ClaimedByAgent, out.LeaseExpiresAt.Format(time.RFC3339)))
 		}
+		prevStatus := out.Status
+		nextPos := out.Position
+		if prevStatus != "IN_PROGRESS" {
+			var activeWIP int
+			if err = tx.QueryRow(ctx, `SELECT count(*) FROM mk_tasks WHERE project_id = $1::uuid AND status = 'IN_PROGRESS' AND id <> $2::uuid`, projectID, out.ID).Scan(&activeWIP); err != nil {
+				return fault.DB(err)
+			}
+			if activeWIP >= wipLimit {
+				return fault.New(fault.Duplicate, fmt.Sprintf("WIP_LIMIT_REACHED: IN_PROGRESS is full (%d/%d). Complete or release an active card first.", activeWIP, wipLimit))
+			}
+			if err = tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + $2 FROM mk_tasks WHERE project_id = $1::uuid AND status = 'IN_PROGRESS'`, projectID, PositionStep).Scan(&nextPos); err != nil {
+				return fault.DB(err)
+			}
+		}
 		var keyPtr *string
 		if apiKeyID != "" {
 			keyPtr = &apiKeyID
 		}
 		if err = tx.QueryRow(ctx, `
-			UPDATE mk_tasks SET status = 'IN_PROGRESS', claimed_by_agent = $2, claimed_api_key_id = $3::uuid, lease_expires_at = $4, started_at = COALESCE(started_at, now()), version = version + 1, updated_at = now()
-			WHERE id = $1::uuid RETURNING status, claimed_by_agent, lease_expires_at, started_at, version, updated_at`,
-			out.ID, agentLabel, keyPtr, leaseUntil.UTC(),
-		).Scan(&out.Status, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.StartedAt, &out.Version, &out.UpdatedAt); err != nil {
+			UPDATE mk_tasks
+			SET status = 'IN_PROGRESS', claimed_by_agent = $2, claimed_api_key_id = $3::uuid, lease_expires_at = $4,
+			    started_at = COALESCE(started_at, now()), position = $5,
+			    status_changed_at = CASE WHEN status <> 'IN_PROGRESS' THEN now() ELSE status_changed_at END,
+			    version = version + 1, updated_at = now()
+			WHERE id = $1::uuid
+			RETURNING status, claimed_by_agent, lease_expires_at, started_at, position, status_changed_at, version, updated_at`,
+			out.ID, agentLabel, keyPtr, leaseUntil.UTC(), nextPos,
+		).Scan(&out.Status, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.StartedAt, &out.Position, &out.StatusChangedAt, &out.Version, &out.UpdatedAt); err != nil {
 			return fault.DB(err)
 		}
-		out.DependsOnCodes, out.ErdCodes, out.ApiCodes, out.DodChecklist = []string{}, []string{}, []string{}, []ChecklistItem{}
-		out.Labels = []string{}
-		_ = json.Unmarshal(depB, &out.DependsOnCodes)
-		_ = json.Unmarshal(erdB, &out.ErdCodes)
-		_ = json.Unmarshal(apiB, &out.ApiCodes)
-		_ = json.Unmarshal(dodB, &out.DodChecklist)
-		_ = json.Unmarshal(frB, &out.FrCodes)
-		_ = json.Unmarshal(adrB, &out.AdrCodes)
-		_ = json.Unmarshal(mockB, &out.MockupCodes)
-		_ = json.Unmarshal(lblB, &out.Labels)
-		_ = json.Unmarshal(fileB, &out.TouchedFiles)
-		_, err = tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'claim_and_get_task_capsule', $4, 'IN_PROGRESS', 'Claimed 30m agent lease')`, projectID, apiKeyPrefix, agentLabel, out.Code)
-		return fault.DB(err)
-	})
-	return out, err
-}
-
-func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID string, taskCodeOrID string, in TransitionTaskInput) (Task, error) {
-	var out Task
-	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
-		var depB, erdB, apiB, dodB, frB, adrB, mockB, lblB, fileB []byte
-		upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
-		err := tx.QueryRow(ctx, `
-			SELECT id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md,
-			       status, priority, drift_status, blocked_reason, version, claimed_by_agent, lease_expires_at,
-			       COALESCE(assignee_user_id::text,''), assignee_label,
-			       epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, started_at, completed_at,
-			       fr_codes, adr_codes, mockup_codes, labels, touched_files, verification_summary, git_commit_sha, updated_at
-			FROM mk_tasks WHERE project_id = $1::uuid AND (id::text = $2 OR code = $3) FOR UPDATE`,
-			projectID, taskCodeOrID, upper,
-		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.BlockedReason, &out.Version, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &depB, &erdB, &apiB, &dodB, &out.StartedAt, &out.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &out.VerificationSummary, &out.GitCommitSha, &out.UpdatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fault.New(fault.Missing, "Task not found")
-		}
-		if err != nil {
-			return fault.DB(err)
-		}
-		if out.Status == "BLOCKED" && (in.Status == "IN_REVIEW" || in.Status == "DONE") {
-			return fault.New(fault.Duplicate, "Task is BLOCKED by upstream ADR change: "+out.BlockedReason)
-		}
-		if in.ExpectedVersion > 0 && out.Version != in.ExpectedVersion {
-			return fault.New(fault.Duplicate, fmt.Sprintf("Version conflict: task is at v%d", out.Version))
-		}
-		for _, code := range in.CompliedAdrCodes {
-			var adrStatus string
-			aErr := tx.QueryRow(ctx, `SELECT status FROM mk_adrs WHERE project_id = $1::uuid AND code = $2`, projectID, code).Scan(&adrStatus)
-			if aErr == nil && adrStatus != "ACCEPTED" {
-				return fault.New(fault.Invalid, fmt.Sprintf("Receipt cites non-active ADR %s (%s)", code, adrStatus))
+		if prevStatus != "IN_PROGRESS" {
+			if _, err = tx.Exec(ctx, `UPDATE mk_projects SET order_version = order_version + 1 WHERE id = $1::uuid`, projectID); err != nil {
+				return fault.DB(err)
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO mk_task_status_events (project_id, task_id, task_code, from_status, to_status, reason, actor_label) VALUES ($1::uuid, $2::uuid, $3, $4, 'IN_PROGRESS', 'Claimed agent lease', $5)`, projectID, out.ID, out.Code, prevStatus, agentLabel); err != nil {
+				return fault.DB(err)
 			}
 		}
 		out.DependsOnCodes, out.ErdCodes, out.ApiCodes, out.DodChecklist = []string{}, []string{}, []string{}, []ChecklistItem{}
@@ -839,8 +872,175 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 		_ = json.Unmarshal(mockB, &out.MockupCodes)
 		_ = json.Unmarshal(lblB, &out.Labels)
 		_ = json.Unmarshal(fileB, &out.TouchedFiles)
+		_, err = tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'claim_and_get_task_capsule', $4, 'IN_PROGRESS', 'Claimed agent lease')`, projectID, apiKeyPrefix, agentLabel, out.Code)
+		return fault.DB(err)
+	})
+	return out, err
+}
+
+func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID string, taskCodeOrID string, in TransitionTaskInput) (Task, error) {
+	var out Task
+	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
+		var wipLimit int
+		var orderVersion int64
+		if err := tx.QueryRow(ctx, `SELECT wip_limit, order_version FROM mk_projects WHERE id = $1::uuid FOR UPDATE`, projectID).Scan(&wipLimit, &orderVersion); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fault.New(fault.Missing, "Project not found")
+			}
+			return fault.DB(err)
+		}
+
+		payloadHash := ""
+		if in.IdempotencyKey != "" {
+			payloadHash = computeTransitionPayloadHash(taskCodeOrID, in)
+			var storedHash string
+			var storedResp []byte
+			iErr := tx.QueryRow(ctx, `
+				SELECT payload_hash, response_json
+				FROM mk_idempotency_records
+				WHERE project_id = $1::uuid AND actor_scope = $2 AND operation = 'task.transition' AND idempotency_key = $3`,
+				projectID, in.ActorScope, in.IdempotencyKey,
+			).Scan(&storedHash, &storedResp)
+			if iErr == nil {
+				if storedHash != payloadHash {
+					return fault.New(fault.Duplicate, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD: use a new idempotencyKey for a different change")
+				}
+				if uErr := json.Unmarshal(storedResp, &out); uErr == nil {
+					return nil
+				}
+			} else if !errors.Is(iErr, pgx.ErrNoRows) {
+				return fault.DB(iErr)
+			}
+		}
+
+		if in.ExpectedOrderVersion > 0 && orderVersion != in.ExpectedOrderVersion {
+			return fault.New(fault.Duplicate, fmt.Sprintf("ORDER_VERSION_CONFLICT: board order is at r%d", orderVersion))
+		}
+
+		var depB, erdB, apiB, dodB, frB, adrB, mockB, lblB, fileB []byte
+		upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
+		err := tx.QueryRow(ctx, `
+			SELECT id::text, project_id::text, code, task_type, title, description_md, acceptance_criteria_md,
+			       status, priority, drift_status, blocked_reason, version, position, reopen_count, status_changed_at, reviewer_label,
+			       claimed_by_agent, COALESCE(claimed_api_key_id::text,''), lease_expires_at,
+			       COALESCE(assignee_user_id::text,''), assignee_label,
+			       epic_code, sprint_code, story_points, depends_on_codes, erd_codes, api_codes, dod_checklist, started_at, completed_at,
+			       fr_codes, adr_codes, mockup_codes, labels, touched_files, verification_summary, git_commit_sha, updated_at
+			FROM mk_tasks WHERE project_id = $1::uuid AND (id::text = $2 OR code = $3) FOR UPDATE`,
+			projectID, taskCodeOrID, upper,
+		).Scan(&out.ID, &out.ProjectID, &out.Code, &out.TaskType, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Status, &out.Priority, &out.DriftStatus, &out.BlockedReason, &out.Version, &out.Position, &out.ReopenCount, &out.StatusChangedAt, &out.ReviewerLabel, &out.ClaimedByAgent, &out.ClaimedAPIKeyID, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.EpicCode, &out.SprintCode, &out.StoryPoints, &depB, &erdB, &apiB, &dodB, &out.StartedAt, &out.CompletedAt, &frB, &adrB, &mockB, &lblB, &fileB, &out.VerificationSummary, &out.GitCommitSha, &out.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fault.New(fault.Missing, "Task not found")
+		}
+		if err != nil {
+			return fault.DB(err)
+		}
+		now := time.Now().UTC()
+		if out.Status == "BLOCKED" && (in.Status == "IN_REVIEW" || in.Status == "DONE") {
+			return fault.New(fault.Duplicate, "Task is BLOCKED by upstream ADR change: "+out.BlockedReason)
+		}
+		if in.ExpectedVersion > 0 && out.Version != in.ExpectedVersion {
+			return fault.New(fault.Duplicate, fmt.Sprintf("Version conflict: task is at v%d", out.Version))
+		}
+		if out.LeaseExpiresAt != nil && out.LeaseExpiresAt.After(now) && out.ClaimedByAgent != "" && !in.ActorIsAdmin && in.APIKeyPrefix != "" {
+			sameKey := out.ClaimedAPIKeyID != "" && in.APIKeyID != "" && out.ClaimedAPIKeyID == in.APIKeyID
+			if !sameKey && in.ActorLabel != out.ClaimedByAgent {
+				return fault.New(fault.Duplicate, fmt.Sprintf("LEASE_HELD_BY_OTHER: task lease is active by %s until %s", out.ClaimedByAgent, out.LeaseExpiresAt.Format(time.RFC3339)))
+			}
+		}
+		for _, code := range in.CompliedAdrCodes {
+			var adrStatus string
+			aErr := tx.QueryRow(ctx, `SELECT status FROM mk_adrs WHERE project_id = $1::uuid AND code = $2`, projectID, code).Scan(&adrStatus)
+			if aErr == nil && adrStatus != "ACCEPTED" {
+				return fault.New(fault.Invalid, fmt.Sprintf("Receipt cites non-active ADR %s (%s)", code, adrStatus))
+			}
+		}
+		out.DependsOnCodes, out.ErdCodes, out.ApiCodes, out.DodChecklist = []string{}, []string{}, []string{}, []ChecklistItem{}
+		out.FrCodes, out.AdrCodes, out.MockupCodes, out.Labels, out.TouchedFiles = []string{}, []string{}, []string{}, []string{}, []string{}
+		_ = json.Unmarshal(depB, &out.DependsOnCodes)
+		_ = json.Unmarshal(erdB, &out.ErdCodes)
+		_ = json.Unmarshal(apiB, &out.ApiCodes)
+		_ = json.Unmarshal(dodB, &out.DodChecklist)
+		_ = json.Unmarshal(frB, &out.FrCodes)
+		_ = json.Unmarshal(adrB, &out.AdrCodes)
+		_ = json.Unmarshal(mockB, &out.MockupCodes)
+		_ = json.Unmarshal(lblB, &out.Labels)
+		_ = json.Unmarshal(fileB, &out.TouchedFiles)
+
+		prevStatus := out.Status
+		if in.Status == "IN_PROGRESS" && prevStatus != "IN_PROGRESS" {
+			var activeWIP int
+			if err = tx.QueryRow(ctx, `SELECT count(*) FROM mk_tasks WHERE project_id = $1::uuid AND status = 'IN_PROGRESS' AND id <> $2::uuid`, projectID, out.ID).Scan(&activeWIP); err != nil {
+				return fault.DB(err)
+			}
+			if activeWIP >= wipLimit {
+				return fault.New(fault.Duplicate, fmt.Sprintf("WIP_LIMIT_REACHED: IN_PROGRESS is full (%d/%d). Complete or release an active card first.", activeWIP, wipLimit))
+			}
+		}
+
+		sibRows, err := tx.Query(ctx, `
+			SELECT id::text, code, position
+			FROM mk_tasks
+			WHERE project_id = $1::uuid AND status = $2
+			ORDER BY position ASC, created_at ASC, id ASC
+			FOR UPDATE`, projectID, in.Status)
+		if err != nil {
+			return fault.DB(err)
+		}
+		siblings := []Task{}
+		for sibRows.Next() {
+			var s Task
+			if err = sibRows.Scan(&s.ID, &s.Code, &s.Position); err != nil {
+				sibRows.Close()
+				return fault.DB(err)
+			}
+			siblings = append(siblings, s)
+		}
+		sibRows.Close()
+		if err = sibRows.Err(); err != nil {
+			return fault.DB(err)
+		}
+
+		newPos, reindexed, posChanged, posErr := planColumnPosition(siblings, out, prevStatus == in.Status, in.Placement)
+		if posErr != nil {
+			return posErr
+		}
+		if !posChanged && !hasNonPositionalMutation(in, out) {
+			if in.IdempotencyKey != "" {
+				respB, _ := json.Marshal(out)
+				_, err = tx.Exec(ctx, `
+					INSERT INTO mk_idempotency_records (project_id, actor_scope, operation, idempotency_key, payload_hash, response_json)
+					VALUES ($1::uuid, $2, 'task.transition', $3, $4, $5::jsonb)
+					ON CONFLICT (project_id, actor_scope, operation, idempotency_key) DO NOTHING`,
+					projectID, in.ActorScope, in.IdempotencyKey, payloadHash, string(respB))
+				return fault.DB(err)
+			}
+			return nil
+		}
+
+		for siblingID, sibPos := range reindexed {
+			if _, err = tx.Exec(ctx, `UPDATE mk_tasks SET position = $2 WHERE id = $1::uuid`, siblingID, sibPos); err != nil {
+				return fault.DB(err)
+			}
+		}
+		out.Position = newPos
+		if in.UpdateTaskType {
+			out.TaskType = in.TaskType
+		}
+		if in.UpdatePriority {
+			out.Priority = in.Priority
+		}
 		if len(in.TouchedFiles) > 0 {
 			out.TouchedFiles = dedupStrings(in.TouchedFiles)
+		}
+		if in.UpdateFrCodes {
+			out.FrCodes = dedupStrings(in.FrCodes)
+		}
+		if in.UpdateAdrCodes {
+			out.AdrCodes = dedupStrings(in.AdrCodes)
+		}
+		if in.UpdateMockupCodes {
+			out.MockupCodes = dedupStrings(in.MockupCodes)
 		}
 		if len(in.CompliedAdrCodes) > 0 {
 			out.AdrCodes = dedupStrings(append(out.AdrCodes, in.CompliedAdrCodes...))
@@ -861,11 +1061,17 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 		}
 		var lease *time.Time = out.LeaseExpiresAt
 		claimed := out.ClaimedByAgent
-		if in.Status == "DONE" || in.Status == "IN_REVIEW" || in.Status == "READY" {
+		claimedKeyID := out.ClaimedAPIKeyID
+		if in.ReleaseLease || in.Status == "BACKLOG" || in.Status == "READY" || in.Status == "BLOCKED" || in.Status == "CANCELLED" {
 			lease = nil
-			if in.Status == "READY" {
-				claimed = ""
-			}
+			claimed = ""
+			claimedKeyID = ""
+		} else if in.Status == "DONE" || in.Status == "IN_REVIEW" {
+			lease = nil
+		}
+		var claimedKeyPtr *string
+		if claimedKeyID != "" {
+			claimedKeyPtr = &claimedKeyID
 		}
 		if in.ClearAssignee {
 			out.AssigneeUserID = ""
@@ -877,6 +1083,9 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 			if in.AssigneeLabel != "" {
 				out.AssigneeLabel = in.AssigneeLabel
 			}
+		}
+		if in.UpdateReviewerLabel {
+			out.ReviewerLabel = in.ReviewerLabel
 		}
 		if in.UpdateEpicCode {
 			out.EpicCode = in.EpicCode
@@ -911,7 +1120,6 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 		if in.UpdateLabels {
 			out.Labels = dedupStrings(in.Labels)
 		}
-		now := time.Now().UTC()
 		if in.Status == "IN_PROGRESS" && out.StartedAt == nil {
 			out.StartedAt = &now
 		}
@@ -921,6 +1129,12 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 			}
 			out.CompletedAt = &now
 		}
+		if prevStatus == "DONE" && in.Status != "DONE" && in.Status != "CANCELLED" {
+			out.ReopenCount++
+		}
+		if prevStatus != in.Status {
+			out.StatusChangedAt = now
+		}
 		var assigneePtr *string
 		if out.AssigneeUserID != "" {
 			assigneePtr = &out.AssigneeUserID
@@ -929,31 +1143,153 @@ func (p *PostgresRepository) TransitionTask(ctx context.Context, projectID strin
 		newErdB, _ := json.Marshal(out.ErdCodes)
 		newApiB, _ := json.Marshal(out.ApiCodes)
 		newDodB, _ := json.Marshal(out.DodChecklist)
+		newFrB, _ := json.Marshal(out.FrCodes)
 		newAdrB, _ := json.Marshal(out.AdrCodes)
+		newMockB, _ := json.Marshal(out.MockupCodes)
 		newLblB, _ := json.Marshal(out.Labels)
 		newFileB, _ := json.Marshal(out.TouchedFiles)
 		if err = tx.QueryRow(ctx, `
 			UPDATE mk_tasks
-			SET status = $2, blocked_reason = $3, drift_status = $4, claimed_by_agent = $5, lease_expires_at = $6,
+			SET status = $2, blocked_reason = $3, drift_status = $4, claimed_by_agent = $5, claimed_api_key_id = $34::uuid, lease_expires_at = $6,
 			    assignee_user_id = $7::uuid, assignee_label = $8,
 			    epic_code = $9, sprint_code = $10, story_points = $11,
 			    depends_on_codes = $12::jsonb, erd_codes = $13::jsonb, api_codes = $14::jsonb, dod_checklist = $15::jsonb,
 			    started_at = $16, completed_at = $17,
-			    adr_codes = $18::jsonb, touched_files = $19::jsonb, verification_summary = $20, git_commit_sha = $21,
-			    title = $22, description_md = $23, acceptance_criteria_md = $24, labels = $25::jsonb,
+			    fr_codes = $18::jsonb, adr_codes = $19::jsonb, mockup_codes = $20::jsonb,
+			    touched_files = $21::jsonb, verification_summary = $22, git_commit_sha = $23,
+			    title = $24, description_md = $25, acceptance_criteria_md = $26, labels = $27::jsonb,
+			    task_type = $28, priority = $29, reviewer_label = $30, position = $31, reopen_count = $32, status_changed_at = $33,
 			    version = version + 1, updated_at = now()
 			WHERE id = $1::uuid
-			RETURNING status, blocked_reason, drift_status, claimed_by_agent, lease_expires_at, COALESCE(assignee_user_id::text,''), assignee_label, title, description_md, acceptance_criteria_md, version, updated_at`,
+			RETURNING status, blocked_reason, drift_status, claimed_by_agent, lease_expires_at, COALESCE(assignee_user_id::text,''), assignee_label, title, description_md, acceptance_criteria_md, task_type, priority, reviewer_label, position, reopen_count, status_changed_at, version, updated_at`,
 			out.ID, in.Status, blockedReason, drift, claimed, lease, assigneePtr, out.AssigneeLabel,
 			out.EpicCode, out.SprintCode, out.StoryPoints,
 			string(newDepB), string(newErdB), string(newApiB), string(newDodB),
 			out.StartedAt, out.CompletedAt,
-			string(newAdrB), string(newFileB), out.VerificationSummary, out.GitCommitSha,
+			string(newFrB), string(newAdrB), string(newMockB),
+			string(newFileB), out.VerificationSummary, out.GitCommitSha,
 			out.Title, out.DescriptionMd, out.AcceptanceCriteriaMd, string(newLblB),
-		).Scan(&out.Status, &out.BlockedReason, &out.DriftStatus, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.Version, &out.UpdatedAt); err != nil {
+			out.TaskType, out.Priority, out.ReviewerLabel, out.Position, out.ReopenCount, out.StatusChangedAt, claimedKeyPtr,
+		).Scan(&out.Status, &out.BlockedReason, &out.DriftStatus, &out.ClaimedByAgent, &out.LeaseExpiresAt, &out.AssigneeUserID, &out.AssigneeLabel, &out.Title, &out.DescriptionMd, &out.AcceptanceCriteriaMd, &out.TaskType, &out.Priority, &out.ReviewerLabel, &out.Position, &out.ReopenCount, &out.StatusChangedAt, &out.Version, &out.UpdatedAt); err != nil {
 			return fault.DB(err)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'update_task_progress', $4, $5, $6)`, projectID, in.APIKeyPrefix, in.ActorLabel, out.Code, in.Status, in.VerificationSummary)
+		if prevStatus != in.Status || posChanged {
+			if _, err = tx.Exec(ctx, `UPDATE mk_projects SET order_version = order_version + 1 WHERE id = $1::uuid`, projectID); err != nil {
+				return fault.DB(err)
+			}
+		}
+		if prevStatus != in.Status {
+			reason := in.TransitionReason
+			if in.Status == "BLOCKED" && reason == "" {
+				reason = in.BlockedReason
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO mk_task_status_events (project_id, task_id, task_code, from_status, to_status, reason, actor_label) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)`, projectID, out.ID, out.Code, prevStatus, in.Status, reason, in.ActorLabel); err != nil {
+				return fault.DB(err)
+			}
+			noteKind := ""
+			noteBody := ""
+			if in.Status == "BLOCKED" && in.BlockedReason != "" {
+				noteKind = "BLOCK_NOTE"
+				noteBody = in.BlockedReason
+			} else if prevStatus == "IN_REVIEW" && in.Status == "IN_PROGRESS" && in.TransitionReason != "" {
+				noteKind = "REVISION_REQUEST"
+				noteBody = in.TransitionReason
+			} else if prevStatus == "DONE" && in.Status != "DONE" && in.TransitionReason != "" {
+				noteKind = "REOPEN_NOTE"
+				noteBody = in.TransitionReason
+			}
+			if noteKind != "" {
+				mentionsB, _ := json.Marshal(extractMentions(noteBody))
+				if _, err = tx.Exec(ctx, `INSERT INTO mk_task_comments (project_id, task_id, author_label, kind, body_md, mentions) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb)`, projectID, out.ID, in.ActorLabel, noteKind, noteBody, string(mentionsB)); err != nil {
+					return fault.DB(err)
+				}
+			}
+		}
+		if in.IdempotencyKey != "" {
+			respB, _ := json.Marshal(out)
+			if _, err = tx.Exec(ctx, `
+				INSERT INTO mk_idempotency_records (project_id, actor_scope, operation, idempotency_key, payload_hash, response_json)
+				VALUES ($1::uuid, $2, 'task.transition', $3, $4, $5::jsonb)
+				ON CONFLICT (project_id, actor_scope, operation, idempotency_key) DO NOTHING`,
+				projectID, in.ActorScope, in.IdempotencyKey, payloadHash, string(respB)); err != nil {
+				return fault.DB(err)
+			}
+		}
+		summary := in.VerificationSummary
+		if summary == "" {
+			summary = in.TransitionReason
+		}
+		if summary == "" && in.Status == "BLOCKED" {
+			summary = in.BlockedReason
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'update_task_progress', $4, $5, $6)`, projectID, in.APIKeyPrefix, in.ActorLabel, out.Code, in.Status, summary)
+		return fault.DB(err)
+	})
+	return out, err
+}
+
+func (p *PostgresRepository) ListTaskComments(ctx context.Context, projectID string, taskCodeOrID string) ([]TaskComment, error) {
+	upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
+	var taskID, taskCode string
+	if err := p.pool.QueryRow(ctx, `SELECT id::text, code FROM mk_tasks WHERE project_id = $1::uuid AND (id::text = $2 OR code = $3)`, projectID, taskCodeOrID, upper).Scan(&taskID, &taskCode); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fault.New(fault.Missing, "Task not found")
+		}
+		return nil, fault.DB(err)
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT id::text, project_id::text, task_id::text, COALESCE(author_user_id::text,''), author_label, kind, body_md, mentions, created_at
+		FROM mk_task_comments
+		WHERE project_id = $1::uuid AND task_id = $2::uuid
+		ORDER BY created_at ASC`, projectID, taskID)
+	if err != nil {
+		return nil, fault.DB(err)
+	}
+	defer rows.Close()
+	out := []TaskComment{}
+	for rows.Next() {
+		var c TaskComment
+		var mentionsB []byte
+		if err = rows.Scan(&c.ID, &c.ProjectID, &c.TaskID, &c.AuthorUserID, &c.AuthorLabel, &c.Kind, &c.BodyMd, &mentionsB, &c.CreatedAt); err != nil {
+			return nil, fault.DB(err)
+		}
+		c.TaskCode = taskCode
+		c.Mentions = []string{}
+		_ = json.Unmarshal(mentionsB, &c.Mentions)
+		out = append(out, c)
+	}
+	return out, fault.DB(rows.Err())
+}
+
+func (p *PostgresRepository) AddTaskComment(ctx context.Context, projectID string, taskCodeOrID string, in AddTaskCommentInput) (TaskComment, error) {
+	var out TaskComment
+	err := db.InTx(ctx, p.pool, func(tx pgx.Tx) error {
+		upper := strings.ToUpper(strings.TrimSpace(taskCodeOrID))
+		var taskID, taskCode string
+		if err := tx.QueryRow(ctx, `SELECT id::text, code FROM mk_tasks WHERE project_id = $1::uuid AND (id::text = $2 OR code = $3)`, projectID, taskCodeOrID, upper).Scan(&taskID, &taskCode); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fault.New(fault.Missing, "Task not found")
+			}
+			return fault.DB(err)
+		}
+		mentions := extractMentions(in.BodyMd)
+		mentionsB, _ := json.Marshal(mentions)
+		var authorPtr *string
+		if in.AuthorUserID != "" {
+			authorPtr = &in.AuthorUserID
+		}
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO mk_task_comments (project_id, task_id, author_user_id, author_label, kind, body_md, mentions)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::jsonb)
+			RETURNING id::text, project_id::text, task_id::text, COALESCE(author_user_id::text,''), author_label, kind, body_md, created_at`,
+			projectID, taskID, authorPtr, in.AuthorLabel, in.Kind, in.BodyMd, string(mentionsB),
+		).Scan(&out.ID, &out.ProjectID, &out.TaskID, &out.AuthorUserID, &out.AuthorLabel, &out.Kind, &out.BodyMd, &out.CreatedAt); err != nil {
+			return fault.DB(err)
+		}
+		out.TaskCode = taskCode
+		out.Mentions = mentions
+		_, err := tx.Exec(ctx, `INSERT INTO mk_agent_audit_logs (project_id, api_key_prefix, actor_label, action_or_tool, entity_code, outcome_status, summary) VALUES ($1::uuid, $2, $3, 'task.comment', $4, $5, $6)`,
+			projectID, in.APIKeyPrefix, in.AuthorLabel, taskCode, in.Kind, in.BodyMd[:min(80, len(in.BodyMd))])
 		return fault.DB(err)
 	})
 	return out, err

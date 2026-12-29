@@ -5,6 +5,7 @@ const styles = {
   quiet: "button button-quiet",
   danger: "button button-danger",
   icon: "button button-icon",
+  handle: "button button-icon button-drag-handle",
 } as const;
 
 interface ButtonProps extends ComponentPropsWithRef<"button"> {

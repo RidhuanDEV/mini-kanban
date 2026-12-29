@@ -346,6 +346,11 @@ export const newTask = z.strictObject({
   labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 });
 
+export const taskPlacement = z.strictObject({
+  mode: z.enum(["first", "last", "before", "after"]),
+  anchorCode: z.string().trim().max(32).optional(),
+});
+
 export const transitionTask = z.strictObject({
   status: z.enum([
     "BACKLOG",
@@ -357,7 +362,16 @@ export const transitionTask = z.strictObject({
     "CANCELLED",
   ]),
   expectedVersion: z.int().min(0).optional(),
+  expectedOrderVersion: z.int().min(0).optional(),
+  placement: taskPlacement.optional(),
+  idempotencyKey: z.string().trim().max(120).optional(),
+  transitionReason: z.string().trim().max(500).optional(),
+  releaseLease: z.boolean().optional(),
   blockedReason: z.string().trim().max(500).optional(),
+  taskType: z
+    .enum(["FEATURE", "BUG", "REFACTOR", "DESIGN", "CHORE"])
+    .optional(),
+  priority: z.enum(["P0", "P1", "P2"]).optional(),
   title: nameUpTo(LIMITS.taskTitle).optional(),
   descriptionMd: z.string().trim().max(LIMITS.adrBody).optional(),
   acceptanceCriteriaMd: z.string().trim().max(LIMITS.adrBody).optional(),
@@ -365,10 +379,14 @@ export const transitionTask = z.strictObject({
   assigneeUserId: z.string().trim().max(64).optional(),
   assigneeLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
   clearAssignee: z.boolean().optional(),
+  reviewerLabel: z.string().trim().max(LIMITS.assigneeLabel).optional(),
   epicCode: z.string().trim().max(32).optional(),
   sprintCode: z.string().trim().max(32).optional(),
   storyPoints: z.int().min(0).max(100).optional(),
   dependsOnCodes: z.array(z.string()).max(20).optional(),
+  frCodes: z.array(z.string()).max(20).optional(),
+  adrCodes: z.array(z.string()).max(20).optional(),
+  mockupCodes: z.array(z.string()).max(20).optional(),
   erdCodes: z.array(z.string()).max(20).optional(),
   apiCodes: z.array(z.string()).max(20).optional(),
   dodChecklist: z.array(checklistItem).max(30).optional(),
@@ -376,6 +394,19 @@ export const transitionTask = z.strictObject({
   verificationSummary: z.string().trim().max(1000).optional(),
   gitCommitSha: z.string().trim().max(64).optional(),
   compliedAdrCodes: z.array(z.string()).max(20).optional(),
+});
+
+export const addTaskComment = z.strictObject({
+  bodyMd: z.string().trim().min(1, "Masukkan isi komentar").max(4000),
+  kind: z
+    .enum([
+      "COMMENT",
+      "REVISION_REQUEST",
+      "BLOCK_NOTE",
+      "REOPEN_NOTE",
+      "APPROVAL_NOTE",
+    ])
+    .optional(),
 });
 
 export const memberRoles = ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as const;
@@ -446,6 +477,7 @@ export const project = z.object({
   defaultDodTemplate: z.array(z.string()).default([]),
   leaseTtlMinutes: z.int().default(30),
   customLabels: z.array(z.string()).default([]),
+  orderVersion: z.int().default(1),
   taskCount: z.int(),
   activeAdrs: z.int(),
   driftCount: z.int(),
@@ -592,6 +624,19 @@ export const sprintMetrics = z.object({
   completedPoints: z.int(),
   remainingPoints: z.int(),
   avgCycleTimeHrs: z.number(),
+  cycleTimeP50Hrs: z.number().default(0),
+  cycleTimeP85Hrs: z.number().default(0),
+  cycleTimeSampleSize: z.int().default(0),
+  activeWipCount: z.int().default(0),
+  inFlowWipCount: z.int().default(0),
+  blockedCount: z.int().default(0),
+  reviewCount: z.int().default(0),
+  oldestReviewAgeHrs: z.number().default(0),
+  oldestBlockedAgeHrs: z.number().default(0),
+  completedUniqueCount: z.int().default(0),
+  completedEventsCount: z.int().default(0),
+  reopenEventsCount: z.int().default(0),
+  cancelledCount: z.int().default(0),
   refactorRatioPct: z.number(),
   rtmCoveragePct: z.number(),
   burndown: z.array(
@@ -631,6 +676,10 @@ export const task = z.object({
   driftStatus: z.string(),
   blockedReason: z.string(),
   version: z.int(),
+  position: z.int().default(0),
+  reopenCount: z.int().default(0),
+  statusChangedAt: z.string().default(""),
+  reviewerLabel: z.string().default(""),
   claimedByAgent: z.string(),
   leaseExpiresAt: z.string().optional(),
   assigneeUserId: z.string(),
@@ -693,6 +742,31 @@ export const progressMarkdownResult = z.object({
   taskCounts: z.record(z.string(), z.int()),
 });
 
+export const taskComment = z.object({
+  id: z.guid(),
+  projectId: z.guid(),
+  taskId: z.guid(),
+  taskCode: z.string(),
+  authorUserId: z.string(),
+  authorLabel: z.string(),
+  kind: z.string(),
+  bodyMd: z.string(),
+  mentions: z.array(z.string()).default([]),
+  createdAt: z.string(),
+});
+
+export const taskStatusEvent = z.object({
+  id: z.int(),
+  projectId: z.guid(),
+  taskId: z.guid(),
+  taskCode: z.string(),
+  fromStatus: z.string(),
+  toStatus: z.string(),
+  reason: z.string(),
+  actorLabel: z.string(),
+  createdAt: z.string(),
+});
+
 export const projectWorkbench = z.object({
   project,
   viewerRole: z.string(),
@@ -712,12 +786,26 @@ export const projectWorkbench = z.object({
     completedPoints: 0,
     remainingPoints: 0,
     avgCycleTimeHrs: 0,
+    cycleTimeP50Hrs: 0,
+    cycleTimeP85Hrs: 0,
+    cycleTimeSampleSize: 0,
+    activeWipCount: 0,
+    inFlowWipCount: 0,
+    blockedCount: 0,
+    reviewCount: 0,
+    oldestReviewAgeHrs: 0,
+    oldestBlockedAgeHrs: 0,
+    completedUniqueCount: 0,
+    completedEventsCount: 0,
+    reopenEventsCount: 0,
+    cancelledCount: 0,
     refactorRatioPct: 0,
     rtmCoveragePct: 0,
     burndown: [],
     velocity: [],
   }),
   rtm: z.array(rtmRow).default([]),
+  statusEvents: z.array(taskStatusEvent).default([]),
   apiKeys: z.array(apiKeyView),
   auditLogs: z.array(agentAuditEntry),
 });
@@ -798,6 +886,9 @@ export type ProjectWorkbench = z.output<typeof projectWorkbench>;
 export type ProjectMember = z.output<typeof projectMember>;
 export type ProgressMarkdownResult = z.output<typeof progressMarkdownResult>;
 export type ADRImpactPreview = z.output<typeof adrImpactPreview>;
+export type TaskPlacement = z.output<typeof taskPlacement>;
+export type TaskComment = z.output<typeof taskComment>;
+export type TaskStatusEvent = z.output<typeof taskStatusEvent>;
 export type TaskCapsule = z.output<typeof taskCapsule>;
 export type Epic = z.output<typeof epic>;
 export type Sprint = z.output<typeof sprint>;

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestEndToEndADRSupersessionAndMCPControlPlane(t *testing.T) {
@@ -129,6 +131,12 @@ func TestEndToEndADRSupersessionAndMCPControlPlane(t *testing.T) {
 		t.Fatalf("AuthenticateAPIKey builder: %v", err)
 	}
 
+	// An agent may keep a card that has not started up to date without moving it to READY.
+	planned, _ := svc.HandleMCP(ctx, agentAuth, []byte(`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"`+t2.Code+`","status":"BACKLOG","storyPoints":5,"idempotencyKey":"plan-2"}}}`))
+	if planned.Error != nil {
+		t.Fatalf("edit of a planned card failed: %+v", planned.Error)
+	}
+
 	// Agent claims TASK-1 and completes it with an Implementation Receipt.
 	claim1, code := svc.HandleMCP(ctx, agentAuth, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"claim_and_get_task_capsule","arguments":{"taskCode":"`+t1.Code+`","agentSessionId":"gemini-session-1","idempotencyKey":"claim-1"}}}`))
 	if code != 200 || claim1.Error != nil {
@@ -150,6 +158,13 @@ func TestEndToEndADRSupersessionAndMCPControlPlane(t *testing.T) {
 	claim2, _ := svc.HandleMCP(ctx, agentAuth, []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"claim_and_get_task_capsule","arguments":{"taskCode":"`+t2.Code+`","agentSessionId":"gemini-session-1","idempotencyKey":"claim-2"}}}`))
 	if claim2.Error != nil {
 		t.Fatalf("claim TASK-2 failed: %+v", claim2.Error)
+	}
+
+	// Reopening a DONE card without a reason must fail (REOPEN_REASON_REQUIRED),
+	// whereas pulling an IN_PROGRESS card back or reopening with an explicit reason works cleanly.
+	noReasonReopen, _ := svc.HandleMCP(ctx, agentAuth, []byte(`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"`+t1.Code+`","status":"BACKLOG","idempotencyKey":"back-`+t1.Code+`"}}}`))
+	if noReasonReopen.Error == nil || !strings.Contains(noReasonReopen.Error.Message, "REOPEN_REASON_REQUIRED") {
+		t.Fatalf("expected REOPEN_REASON_REQUIRED when reopening DONE card without reason, got %+v", noReasonReopen)
 	}
 
 	// Propose ADR-002 superseding ADR-001.
@@ -590,5 +605,283 @@ func TestTaskLabelsAndEditableDetails(t *testing.T) {
 		Title: "Long label", Status: "BACKLOG", Labels: []string{strings.Repeat("a", 41)},
 	}); err == nil {
 		t.Fatal("expected >40-char label to be rejected")
+	}
+}
+
+func TestEnhancementsOrderingGuardsIdempotencyWIPRelationsCommentsAndFlow(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemoryRepository()
+	owner := "00000000-0000-4000-8000-000000000501"
+	member := "00000000-0000-4000-8000-000000000502"
+	mem.RegisterUser(owner, "owner-enh@example.test")
+	mem.RegisterUser(member, "member-enh@example.test")
+	svc := NewService(mem, []byte("unit-test-pepper-at-least-32-bytes!!"))
+
+	proj, err := svc.CreateProject(ctx, owner, CreateProjectInput{
+		Code:     "ENH-1",
+		Name:     "Enhancements Verification",
+		WipLimit: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AddProjectMember(ctx, owner, proj.ID, "member-enh@example.test", MemberRoleMember); err != nil {
+		t.Fatal(err)
+	}
+
+	// Q01 / MK-03: A-B-C ordering -> move C before A -> C-A-B, zero-diff no-op keeps version.
+	tA, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{Title: "Card A", Status: "READY", AcceptanceCriteriaMd: "AC A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tB, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{Title: "Card B", Status: "READY", AcceptanceCriteriaMd: "AC B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tC, err := svc.CreateTask(ctx, owner, proj.ID, CreateTaskInput{Title: "Card C", Status: "READY", AcceptanceCriteriaMd: "AC C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedC, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:         "READY",
+		Placement:      &TaskPlacement{Mode: "before", AnchorCode: tA.Code},
+		IdempotencyKey: "move-c-before-a",
+	})
+	if err != nil {
+		t.Fatalf("move C before A: %v", err)
+	}
+	// Q11: Identical idempotency replay returns same task without bumping version; different payload rejected.
+	replayedC, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:         "READY",
+		Placement:      &TaskPlacement{Mode: "before", AnchorCode: tA.Code},
+		IdempotencyKey: "move-c-before-a",
+	})
+	if err != nil || replayedC.Version != movedC.Version || replayedC.Position != movedC.Position {
+		t.Fatalf("idempotency replay mismatch: moved=%+v replay=%+v err=%v", movedC, replayedC, err)
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:         "BACKLOG",
+		IdempotencyKey: "move-c-before-a",
+	}); err == nil || !strings.Contains(err.Error(), "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD") {
+		t.Fatalf("expected payload mismatch conflict, got %v", err)
+	}
+
+	wb, err := svc.GetWorkbench(ctx, owner, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyCodes := []string{}
+	for _, tk := range wb.Tasks {
+		if tk.Status == "READY" {
+			readyCodes = append(readyCodes, tk.Code)
+		}
+	}
+	if !slices.Equal(readyCodes, []string{tC.Code, tA.Code, tB.Code}) {
+		t.Fatalf("expected order [C A B], got %v", readyCodes)
+	}
+
+	// Zero-diff drop does not bump version.
+	noopC, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:    "READY",
+		Placement: &TaskPlacement{Mode: "first"},
+	})
+	if err != nil || noopC.Version != movedC.Version {
+		t.Fatalf("no-op reorder bumped version: before=%d after=%d err=%v", movedC.Version, noopC.Version, err)
+	}
+
+	// Q10: Anchor not in target column rejected.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, tA.Code, TransitionTaskInput{
+		Status:    "BACKLOG",
+		Placement: &TaskPlacement{Mode: "before", AnchorCode: tB.Code},
+	}); err == nil || !strings.Contains(err.Error(), "ANCHOR_NOT_IN_COLUMN") {
+		t.Fatalf("expected ANCHOR_NOT_IN_COLUMN, got %v", err)
+	}
+
+	// MK-01 / Q14: Fake evidence and empty evidence rejected on IN_REVIEW / DONE.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, tA.Code, TransitionTaskInput{Status: "IN_REVIEW"}); err == nil {
+		t.Fatal("expected empty evidence to be rejected on IN_REVIEW")
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, tA.Code, TransitionTaskInput{
+		Status:              "IN_REVIEW",
+		TouchedFiles:        []string{"docs/verified-by-owner.md"},
+		VerificationSummary: "Verified in Mini Kanban UI",
+	}); err == nil || !strings.Contains(err.Error(), "INVALID_IMPLEMENTATION_RECEIPT") {
+		t.Fatalf("expected fabricated default evidence rejection, got %v", err)
+	}
+
+	// Q08 / MK-02: Two concurrent actors racing for the single WIP slot (wipLimit=1): exactly one wins.
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for _, code := range []string{tA.Code, tB.Code} {
+		wg.Add(1)
+		go func(tc string) {
+			defer wg.Done()
+			_, tErr := svc.TransitionTask(ctx, owner, proj.ID, tc, TransitionTaskInput{Status: "IN_PROGRESS"})
+			results <- tErr
+		}(code)
+	}
+	wg.Wait()
+	close(results)
+	wins := 0
+	wipErrors := 0
+	for rErr := range results {
+		if rErr == nil {
+			wins++
+		} else if strings.Contains(rErr.Error(), "WIP_LIMIT_REACHED") {
+			wipErrors++
+		}
+	}
+	if wins != 1 || wipErrors != 1 {
+		t.Fatalf("atomic WIP race failed: wins=%d wipErrors=%d", wins, wipErrors)
+	}
+
+	// Find which card won IN_PROGRESS.
+	wb, _ = svc.GetWorkbench(ctx, owner, proj.ID)
+	var activeCode string
+	for _, tk := range wb.Tasks {
+		if tk.Status == "IN_PROGRESS" {
+			activeCode = tk.Code
+		}
+	}
+
+	// MK-07: BLOCKED requires blockedReason; IN_REVIEW -> IN_PROGRESS requires transitionReason; DONE -> reopen requires transitionReason.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{Status: "BLOCKED"}); err == nil {
+		t.Fatal("expected BLOCKED_REASON_REQUIRED")
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:        "BLOCKED",
+		BlockedReason: "Waiting on @member-enh@example.test DB review",
+	}); err != nil {
+		t.Fatalf("block with reason failed: %v", err)
+	}
+	// BLOCKED card cannot jump directly to DONE.
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:              "DONE",
+		TouchedFiles:        []string{"backend/app.go"},
+		VerificationSummary: "go test PASS",
+	}); err == nil {
+		t.Fatal("BLOCKED task must not jump directly to DONE")
+	}
+	// Unblock to IN_PROGRESS, move to IN_REVIEW, request revision (requires reason & keeps evidence), then DONE, then Reopen & re-DONE (Q24).
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{Status: "IN_PROGRESS"}); err != nil {
+		t.Fatalf("unblock to IN_PROGRESS failed: %v", err)
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:              "IN_REVIEW",
+		ReviewerLabel:       "reviewer@example.test",
+		UpdateReviewerLabel: true,
+		TouchedFiles:        []string{"backend/internal/kanban/service.go"},
+		VerificationSummary: "go test ./internal/kanban PASS",
+	}); err != nil {
+		t.Fatalf("move to IN_REVIEW failed: %v", err)
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{Status: "IN_PROGRESS"}); err == nil {
+		t.Fatal("expected REVISION_REASON_REQUIRED on IN_REVIEW -> IN_PROGRESS")
+	}
+	revTask, err := svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:           "IN_PROGRESS",
+		TransitionReason: "Add edge-case unit test for @owner-enh@example.test",
+	})
+	if err != nil || len(revTask.TouchedFiles) != 1 {
+		t.Fatalf("revision transition failed or lost prior receipt: err=%v task=%+v", err, revTask)
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{Status: "DONE"}); err != nil {
+		t.Fatalf("first DONE transition failed: %v", err)
+	}
+	reopened, err := svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:           "BACKLOG",
+		TransitionReason: "Regression found in QA",
+	})
+	if err != nil || reopened.ReopenCount != 1 || reopened.StartedAt == nil {
+		t.Fatalf("reopen failed: err=%v task=%+v", err, reopened)
+	}
+	if _, err = svc.TransitionTask(ctx, owner, proj.ID, activeCode, TransitionTaskInput{
+		Status:              "DONE",
+		TouchedFiles:        []string{"backend/internal/kanban/service.go", "backend/internal/kanban/ordering.go"},
+		VerificationSummary: "Regression fixed; go test PASS",
+	}); err != nil {
+		t.Fatalf("second DONE after reopen failed: %v", err)
+	}
+
+	// Q24 / MK-14: Unique completed (1) vs Completed events (2) vs Reopen events (1).
+	wb, err = svc.GetWorkbench(ctx, owner, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wb.Metrics.CompletedUniqueCount != 1 || wb.Metrics.CompletedEventsCount != 2 || wb.Metrics.ReopenEventsCount != 1 || wb.Metrics.CycleTimeSampleSize < 1 {
+		t.Fatalf("unexpected MK-14 flow metrics: %+v", wb.Metrics)
+	}
+
+	// Q32 / MK-08: Absent relation fields keep current values; explicit [] clears; relations editable on any task.
+	relUpdated, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:            "READY",
+		FrCodes:           []string{"FR-BOARD-001"},
+		UpdateFrCodes:     true,
+		MockupCodes:       []string{"MOCK-001"},
+		UpdateMockupCodes: true,
+		DependsOnCodes:    []string{activeCode},
+		UpdateDependsOn:   true,
+	})
+	if err != nil || !slices.Equal(relUpdated.FrCodes, []string{"FR-BOARD-001"}) || !slices.Equal(relUpdated.DependsOnCodes, []string{activeCode}) {
+		t.Fatalf("relation update failed: err=%v task=%+v", err, relUpdated)
+	}
+	titleOnly, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:      "READY",
+		Title:       "Card C Renamed",
+		UpdateTitle: true,
+	})
+	if err != nil || !slices.Equal(titleOnly.FrCodes, []string{"FR-BOARD-001"}) || !slices.Equal(titleOnly.DependsOnCodes, []string{activeCode}) {
+		t.Fatalf("absent relation fields wiped links: %+v", titleOnly)
+	}
+	clearedDeps, err := svc.TransitionTask(ctx, owner, proj.ID, tC.Code, TransitionTaskInput{
+		Status:          "READY",
+		DependsOnCodes:  []string{},
+		UpdateDependsOn: true,
+	})
+	if err != nil || len(clearedDeps.DependsOnCodes) != 0 {
+		t.Fatalf("explicit empty dependsOnCodes did not clear: %+v", clearedDeps)
+	}
+
+	// Q23 / MK-13: Comments with deduplicated mentions; revoked member loses access.
+	c1, err := svc.AddTaskComment(ctx, member, proj.ID, tC.Code, AddTaskCommentInput{
+		AuthorLabel: "member-enh@example.test",
+		BodyMd:      "Please verify @owner-enh@example.test and @owner-enh@example.test",
+	})
+	if err != nil || len(c1.Mentions) != 1 || c1.Mentions[0] != "owner-enh@example.test" {
+		t.Fatalf("unexpected comment/mentions: err=%v c=%+v", err, c1)
+	}
+	if err = svc.RemoveProjectMember(ctx, owner, proj.ID, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.ListTaskComments(ctx, member, proj.ID, tC.Code); err == nil {
+		t.Fatal("removed member must not read private task comments")
+	}
+
+	// Q13: Lease held by another agent rejects MCP update_task_progress from second agent.
+	keyA, err := svc.CreateAPIKey(ctx, owner, proj.ID, "agent-alpha", []string{ScopeReadTasks, ScopeAgentImplement}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyB, err := svc.CreateAPIKey(ctx, owner, proj.ID, "agent-beta", []string{ScopeReadTasks, ScopeAgentImplement}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authA, _ := svc.AuthenticateAPIKey(ctx, "Bearer "+keyA.PlaintextKey)
+	authB, _ := svc.AuthenticateAPIKey(ctx, "Bearer "+keyB.PlaintextKey)
+	if _, err = svc.Repo.ClaimTaskLease(ctx, proj.ID, tC.Code, authA.Name, authA.ID, authA.KeyPrefix, time.Now().UTC().Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	stealResp, _ := svc.HandleMCP(ctx, authB, []byte(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"`+tC.Code+`","status":"READY","idempotencyKey":"steal-1"}}}`))
+	if stealResp.Error == nil || !strings.Contains(stealResp.Error.Message, "LEASE_HELD_BY_OTHER") {
+		t.Fatalf("expected LEASE_HELD_BY_OTHER for second agent, got %+v", stealResp)
+	}
+	// Owner can release lease or move task to CANCELLED cleanly; MCP can also cancel & restore.
+	cancelResp, _ := svc.HandleMCP(ctx, authA, []byte(`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"`+tC.Code+`","status":"CANCELLED","idempotencyKey":"cancel-c"}}}`))
+	if cancelResp.Error != nil {
+		t.Fatalf("MCP CANCELLED transition failed: %+v", cancelResp.Error)
+	}
+	restoreResp, _ := svc.HandleMCP(ctx, authA, []byte(`{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"update_task_progress","arguments":{"taskCode":"`+tC.Code+`","status":"BACKLOG","idempotencyKey":"restore-c"}}}`))
+	if restoreResp.Error != nil {
+		t.Fatalf("MCP restore from CANCELLED failed: %+v", restoreResp.Error)
 	}
 }

@@ -428,7 +428,14 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			}
 			filtered = append(filtered, t)
 		}
-		return map[string]any{"projectCode": wb.Project.Code, "wipLimit": wb.Project.WipLimit, "tasks": filtered}, nil
+		return map[string]any{
+			"projectCode":    wb.Project.Code,
+			"wipLimit":       wb.Project.WipLimit,
+			"orderVersion":   wb.Project.OrderVersion,
+			"activeWipCount": wb.Metrics.ActiveWipCount,
+			"inFlowWipCount": wb.Metrics.InFlowWipCount,
+			"tasks":          filtered,
+		}, nil
 
 	case "claim_and_get_task_capsule":
 		if !hasScope(ScopeAgentImplement) {
@@ -483,44 +490,45 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement"}
 		}
 		var args struct {
-			TaskCode             string          `json:"taskCode"`
-			Status               string          `json:"status"`
-			ExpectedVersion      int             `json:"expectedVersion"`
-			BlockedReason        string          `json:"blockedReason"`
-			Title                *string         `json:"title"`
-			DescriptionMd        *string         `json:"descriptionMd"`
-			AcceptanceCriteriaMd *string         `json:"acceptanceCriteriaMd"`
-			Labels               *[]string       `json:"labels"`
-			AssigneeLabel        string          `json:"assigneeLabel"`
-			EpicCode             string          `json:"epicCode"`
-			SprintCode           string          `json:"sprintCode"`
-			StoryPoints          *int            `json:"storyPoints"`
-			DependsOnCodes       []string        `json:"dependsOnCodes"`
-			ErdCodes             []string        `json:"erdCodes"`
-			ApiCodes             []string        `json:"apiCodes"`
-			DodChecklist         []ChecklistItem `json:"dodChecklist"`
-			TouchedFiles         []string        `json:"touchedFiles"`
-			VerificationSummary  string          `json:"verificationSummary"`
-			GitCommitSha         string          `json:"gitCommitSha"`
-			CompliedAdrCodes     []string        `json:"compliedAdrCodes"`
-			IdempotencyKey       string          `json:"idempotencyKey"`
+			TaskCode             string           `json:"taskCode"`
+			Status               string           `json:"status"`
+			ExpectedVersion      int              `json:"expectedVersion"`
+			ExpectedOrderVersion int64            `json:"expectedOrderVersion"`
+			Placement            *TaskPlacement   `json:"placement"`
+			TransitionReason     string           `json:"transitionReason"`
+			ReleaseLease         bool             `json:"releaseLease"`
+			BlockedReason        string           `json:"blockedReason"`
+			TaskType             *string          `json:"taskType"`
+			Priority             *string          `json:"priority"`
+			Title                *string          `json:"title"`
+			DescriptionMd        *string          `json:"descriptionMd"`
+			AcceptanceCriteriaMd *string          `json:"acceptanceCriteriaMd"`
+			Labels               *[]string        `json:"labels"`
+			AssigneeLabel        string           `json:"assigneeLabel"`
+			ClearAssignee        bool             `json:"clearAssignee"`
+			ReviewerLabel        *string          `json:"reviewerLabel"`
+			EpicCode             *string          `json:"epicCode"`
+			SprintCode           *string          `json:"sprintCode"`
+			StoryPoints          *int             `json:"storyPoints"`
+			DependsOnCodes       *[]string        `json:"dependsOnCodes"`
+			FrCodes              *[]string        `json:"frCodes"`
+			AdrCodes             *[]string        `json:"adrCodes"`
+			MockupCodes          *[]string        `json:"mockupCodes"`
+			ErdCodes             *[]string        `json:"erdCodes"`
+			ApiCodes             *[]string        `json:"apiCodes"`
+			DodChecklist         *[]ChecklistItem `json:"dodChecklist"`
+			TouchedFiles         []string         `json:"touchedFiles"`
+			VerificationSummary  string           `json:"verificationSummary"`
+			GitCommitSha         string           `json:"gitCommitSha"`
+			CompliedAdrCodes     []string         `json:"compliedAdrCodes"`
+			IdempotencyKey       string           `json:"idempotencyKey"`
 		}
 		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.TaskCode) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
 			return nil, &JSONRPCError{Code: -32602, Message: "taskCode, status, and idempotencyKey are required"}
 		}
 		status := strings.ToUpper(strings.TrimSpace(args.Status))
-		if !slices.Contains([]string{"READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE"}, status) {
-			return nil, &JSONRPCError{Code: -32602, Message: "Invalid status transition"}
-		}
-		for _, f := range args.TouchedFiles {
-			if err := validateRepoRelativePath(f); err != nil {
-				return nil, &JSONRPCError{Code: -32602, Message: err.Error()}
-			}
-		}
-		if status == "IN_REVIEW" || status == "DONE" {
-			if len(args.TouchedFiles) == 0 || strings.TrimSpace(args.VerificationSummary) == "" {
-				return nil, &JSONRPCError{Code: -32602, Message: "INVALID_IMPLEMENTATION_RECEIPT: touchedFiles and verificationSummary are mandatory for IN_REVIEW/DONE"}
-			}
+		if !slices.Contains([]string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}, status) {
+			return nil, &JSONRPCError{Code: -32602, Message: "Invalid target status"}
 		}
 		wb, wbErr := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
 		if wbErr != nil {
@@ -528,43 +536,41 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 		}
 		assigneeUID := ""
 		assigneeLbl := strings.TrimSpace(args.AssigneeLabel)
-		if assigneeLbl != "" {
+		if !args.ClearAssignee && assigneeLbl != "" {
 			var rErr error
 			assigneeUID, assigneeLbl, rErr = resolveAssignee(wb, "", assigneeLbl)
 			if rErr != nil {
 				return nil, &JSONRPCError{Code: -32602, Message: rErr.Error()}
 			}
 		}
-		spVal := 0
-		if args.StoryPoints != nil {
-			spVal = *args.StoryPoints
-		}
 		ti := TransitionTaskInput{
-			Status:              status,
-			ExpectedVersion:     args.ExpectedVersion,
-			BlockedReason:       args.BlockedReason,
-			AssigneeUserID:      assigneeUID,
-			AssigneeLabel:       assigneeLbl,
-			EpicCode:            args.EpicCode,
-			UpdateEpicCode:      args.EpicCode != "",
-			SprintCode:          args.SprintCode,
-			UpdateSprintCode:    args.SprintCode != "",
-			StoryPoints:         spVal,
-			UpdateStoryPoints:   args.StoryPoints != nil,
-			DependsOnCodes:      args.DependsOnCodes,
-			UpdateDependsOn:     args.DependsOnCodes != nil,
-			ErdCodes:            args.ErdCodes,
-			UpdateErdCodes:      args.ErdCodes != nil,
-			ApiCodes:            args.ApiCodes,
-			UpdateApiCodes:      args.ApiCodes != nil,
-			DodChecklist:        args.DodChecklist,
-			UpdateDodChecklist:  args.DodChecklist != nil,
-			TouchedFiles:        args.TouchedFiles,
-			VerificationSummary: args.VerificationSummary,
-			GitCommitSha:        args.GitCommitSha,
-			CompliedAdrCodes:    args.CompliedAdrCodes,
-			ActorLabel:          key.Name,
-			APIKeyPrefix:        key.KeyPrefix,
+			Status:               status,
+			ExpectedVersion:      args.ExpectedVersion,
+			ExpectedOrderVersion: args.ExpectedOrderVersion,
+			Placement:            args.Placement,
+			IdempotencyKey:       args.IdempotencyKey,
+			TransitionReason:     args.TransitionReason,
+			ReleaseLease:         args.ReleaseLease,
+			BlockedReason:        args.BlockedReason,
+			AssigneeUserID:       assigneeUID,
+			AssigneeLabel:        assigneeLbl,
+			ClearAssignee:        args.ClearAssignee,
+			TouchedFiles:         args.TouchedFiles,
+			VerificationSummary:  args.VerificationSummary,
+			GitCommitSha:         args.GitCommitSha,
+			CompliedAdrCodes:     args.CompliedAdrCodes,
+			ActorLabel:           key.Name,
+			ActorScope:           "key:" + key.KeyPrefix,
+			APIKeyID:             key.ID,
+			APIKeyPrefix:         key.KeyPrefix,
+		}
+		if args.TaskType != nil {
+			ti.TaskType = *args.TaskType
+			ti.UpdateTaskType = true
+		}
+		if args.Priority != nil {
+			ti.Priority = *args.Priority
+			ti.UpdatePriority = true
 		}
 		if args.Title != nil {
 			ti.Title = *args.Title
@@ -582,11 +588,80 @@ func (s *Service) executeMCPTool(ctx context.Context, key *APIKeyView, name stri
 			ti.Labels = *args.Labels
 			ti.UpdateLabels = true
 		}
+		if args.ReviewerLabel != nil {
+			ti.ReviewerLabel = *args.ReviewerLabel
+			ti.UpdateReviewerLabel = true
+		}
+		if args.EpicCode != nil {
+			ti.EpicCode = *args.EpicCode
+			ti.UpdateEpicCode = true
+		}
+		if args.SprintCode != nil {
+			ti.SprintCode = *args.SprintCode
+			ti.UpdateSprintCode = true
+		}
+		if args.StoryPoints != nil {
+			ti.StoryPoints = *args.StoryPoints
+			ti.UpdateStoryPoints = true
+		}
+		if args.DependsOnCodes != nil {
+			ti.DependsOnCodes = *args.DependsOnCodes
+			ti.UpdateDependsOn = true
+		}
+		if args.FrCodes != nil {
+			ti.FrCodes = *args.FrCodes
+			ti.UpdateFrCodes = true
+		}
+		if args.AdrCodes != nil {
+			ti.AdrCodes = *args.AdrCodes
+			ti.UpdateAdrCodes = true
+		}
+		if args.MockupCodes != nil {
+			ti.MockupCodes = *args.MockupCodes
+			ti.UpdateMockupCodes = true
+		}
+		if args.ErdCodes != nil {
+			ti.ErdCodes = *args.ErdCodes
+			ti.UpdateErdCodes = true
+		}
+		if args.ApiCodes != nil {
+			ti.ApiCodes = *args.ApiCodes
+			ti.UpdateApiCodes = true
+		}
+		if args.DodChecklist != nil {
+			ti.DodChecklist = *args.DodChecklist
+			ti.UpdateDodChecklist = true
+		}
 		updated, err := s.transitionTaskValidated(ctx, wb, args.TaskCode, ti)
 		if err != nil {
 			return nil, &JSONRPCError{Code: -32009, Message: err.Error()}
 		}
-		return map[string]any{"status": "UPDATED", "task": updated}, nil
+		afterWb, _ := s.Repo.GetWorkbenchForProject(ctx, key.ProjectID)
+		return map[string]any{"status": "UPDATED", "orderVersion": afterWb.Project.OrderVersion, "task": updated}, nil
+
+	case "add_task_comment":
+		if !hasScope(ScopeAgentImplement) && !hasScope(ScopeAgentArchitect) {
+			return nil, &JSONRPCError{Code: -32003, Message: "FORBIDDEN_SCOPE: requires agent:implement or agent:architect"}
+		}
+		var args struct {
+			TaskCode       string `json:"taskCode"`
+			BodyMd         string `json:"bodyMd"`
+			Kind           string `json:"kind"`
+			IdempotencyKey string `json:"idempotencyKey"`
+		}
+		if err := strictDecode(rawArgs, &args); err != nil || strings.TrimSpace(args.TaskCode) == "" || strings.TrimSpace(args.BodyMd) == "" || strings.TrimSpace(args.IdempotencyKey) == "" {
+			return nil, &JSONRPCError{Code: -32602, Message: "taskCode, bodyMd, and idempotencyKey are required"}
+		}
+		comment, err := s.addTaskCommentForProject(ctx, key.ProjectID, args.TaskCode, AddTaskCommentInput{
+			AuthorLabel:  key.Name,
+			Kind:         args.Kind,
+			BodyMd:       args.BodyMd,
+			APIKeyPrefix: key.KeyPrefix,
+		})
+		if err != nil {
+			return nil, &JSONRPCError{Code: -32009, Message: err.Error()}
+		}
+		return map[string]any{"status": "COMMENTED", "comment": comment}, nil
 
 	case "sync_git_commits":
 		if !hasScope(ScopeAgentImplement) && !hasScope(ScopeAgentArchitect) {
@@ -985,24 +1060,43 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "update_task_progress",
-			"description": "Transition task status (IN_PROGRESS, BLOCKED, IN_REVIEW, DONE) and record mandatory Implementation Receipt (touchedFiles, verificationSummary, gitCommitSha, compliedAdrCodes).",
+			"description": "Transition task to any status (BACKLOG, READY, IN_PROGRESS, BLOCKED, IN_REVIEW, DONE, CANCELLED), reorder via placement, release lease, edit dependencies/relations (absent keeps current; [] clears), and record mandatory real Implementation Receipt for IN_REVIEW/DONE or reason for BLOCKED/revision/reopen.",
 			"annotations": map[string]any{"readOnlyHint": false},
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"taskCode":             map[string]any{"type": "string"},
-					"status":               map[string]any{"type": "string", "enum": []string{"READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE"}},
+					"status":               map[string]any{"type": "string", "enum": []string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}},
 					"expectedVersion":      map[string]any{"type": "integer"},
+					"expectedOrderVersion": map[string]any{"type": "integer"},
+					"placement": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"mode":       map[string]any{"type": "string", "enum": []string{"first", "last", "before", "after"}},
+							"anchorCode": map[string]any{"type": "string"},
+						},
+						"required":             []string{"mode"},
+						"additionalProperties": false,
+					},
+					"transitionReason":     map[string]any{"type": "string"},
+					"releaseLease":         map[string]any{"type": "boolean"},
 					"blockedReason":        map[string]any{"type": "string"},
+					"taskType":             map[string]any{"type": "string", "enum": []string{"FEATURE", "BUG", "REFACTOR", "DESIGN", "CHORE"}},
+					"priority":             map[string]any{"type": "string", "enum": []string{"P0", "P1", "P2"}},
 					"title":                map[string]any{"type": "string"},
 					"descriptionMd":        map[string]any{"type": "string"},
 					"acceptanceCriteriaMd": map[string]any{"type": "string"},
 					"labels":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"assigneeLabel":        map[string]any{"type": "string"},
+					"clearAssignee":        map[string]any{"type": "boolean"},
+					"reviewerLabel":        map[string]any{"type": "string"},
 					"epicCode":             map[string]any{"type": "string"},
 					"sprintCode":           map[string]any{"type": "string"},
 					"storyPoints":          map[string]any{"type": "integer"},
 					"dependsOnCodes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"frCodes":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"adrCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"mockupCodes":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"erdCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"apiCodes":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"dodChecklist":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
@@ -1013,6 +1107,22 @@ func mcpToolDefinitions() []map[string]any {
 					"idempotencyKey":       map[string]any{"type": "string"},
 				},
 				"required":             []string{"taskCode", "status", "idempotencyKey"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "add_task_comment",
+			"description": "Add a structured comment, revision request, blocker note, or reopen note with @mentions on a Kanban task.",
+			"annotations": map[string]any{"readOnlyHint": false},
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"taskCode":       map[string]any{"type": "string"},
+					"bodyMd":         map[string]any{"type": "string"},
+					"kind":           map[string]any{"type": "string", "enum": []string{"COMMENT", "REVISION_REQUEST", "BLOCK_NOTE", "REOPEN_NOTE", "APPROVAL_NOTE"}},
+					"idempotencyKey": map[string]any{"type": "string"},
+				},
+				"required":             []string{"taskCode", "bodyMd", "idempotencyKey"},
 				"additionalProperties": false,
 			},
 		},

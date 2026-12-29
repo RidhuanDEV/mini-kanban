@@ -269,6 +269,73 @@ func TestPostgresRepositoryTeamAndIdempotency(t *testing.T) {
 		t.Fatalf("Postgres GetWorkbench did not round-trip v10 edited task fields")
 	}
 
+	// Verify v11 enhancements in live Postgres: position ordering, idempotency replay, comments, status events, and relation updates.
+	posA, err := svc.CreateTask(ctx, memberID, proj.ID, CreateTaskInput{Title: "PG Order A", Status: "BACKLOG"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	posB, err := svc.CreateTask(ctx, memberID, proj.ID, CreateTaskInput{Title: "PG Order B", Status: "BACKLOG"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedB, err := svc.TransitionTask(ctx, memberID, proj.ID, posB.Code, TransitionTaskInput{
+		Status:          "BACKLOG",
+		Placement:       &TaskPlacement{Mode: "before", AnchorCode: posA.Code},
+		FrCodes:         []string{"FR-PG-001"},
+		UpdateFrCodes:   true,
+		DependsOnCodes:  []string{task.Code},
+		UpdateDependsOn: true,
+		IdempotencyKey:  "pg-order-idem-" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("Postgres ordered transition failed: %v", err)
+	}
+	replayedB, err := svc.TransitionTask(ctx, memberID, proj.ID, posB.Code, TransitionTaskInput{
+		Status:          "BACKLOG",
+		Placement:       &TaskPlacement{Mode: "before", AnchorCode: posA.Code},
+		FrCodes:         []string{"FR-PG-001"},
+		UpdateFrCodes:   true,
+		DependsOnCodes:  []string{task.Code},
+		UpdateDependsOn: true,
+		IdempotencyKey:  "pg-order-idem-" + suffix,
+	})
+	if err != nil || replayedB.Version != movedB.Version || replayedB.Position != movedB.Position {
+		t.Fatalf("Postgres idempotency replay mismatch: moved=%+v replay=%+v err=%v", movedB, replayedB, err)
+	}
+	if _, err = svc.TransitionTask(ctx, memberID, proj.ID, posB.Code, TransitionTaskInput{
+		Status:         "READY",
+		IdempotencyKey: "pg-order-idem-" + suffix,
+	}); err == nil {
+		t.Fatal("Postgres idempotency must reject different payload with same key")
+	}
+	pgComment, err := svc.AddTaskComment(ctx, memberID, proj.ID, posB.Code, AddTaskCommentInput{
+		AuthorLabel: memberEmail,
+		BodyMd:      "Verified Postgres comment for @" + ownerEmail,
+	})
+	if err != nil || len(pgComment.Mentions) != 1 {
+		t.Fatalf("Postgres AddTaskComment failed: err=%v c=%+v", err, pgComment)
+	}
+	pgComments, err := svc.ListTaskComments(ctx, ownerID, proj.ID, posB.Code)
+	if err != nil || len(pgComments) != 1 {
+		t.Fatalf("Postgres ListTaskComments mismatch: err=%v len=%d", err, len(pgComments))
+	}
+	wbV11, err := svc.GetWorkbench(ctx, ownerID, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wbV11.Project.OrderVersion < 2 || len(wbV11.StatusEvents) == 0 {
+		t.Fatalf("Postgres v11 orderVersion/statusEvents not persisted: orderVer=%d events=%d", wbV11.Project.OrderVersion, len(wbV11.StatusEvents))
+	}
+	backlogOrder := []string{}
+	for _, tk := range wbV11.Tasks {
+		if tk.Code == posA.Code || tk.Code == posB.Code {
+			backlogOrder = append(backlogOrder, tk.Code)
+		}
+	}
+	if !slices.Equal(backlogOrder, []string{posB.Code, posA.Code}) {
+		t.Fatalf("Postgres persisted order mismatch: expected [%s %s], got %v", posB.Code, posA.Code, backlogOrder)
+	}
+
 	if err = svc.RemoveProjectMember(ctx, ownerID, proj.ID, memberID); err != nil {
 		t.Fatal(err)
 	}

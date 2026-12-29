@@ -698,16 +698,87 @@ func (s *Service) createTaskValidated(ctx context.Context, wb ProjectWorkbench, 
 }
 
 func (s *Service) TransitionTask(ctx context.Context, userID string, projectID string, taskID string, in TransitionTaskInput) (Task, error) {
-	wb, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember)
+	wb, role, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember)
 	if err != nil {
 		return Task{}, err
 	}
+	in.ActorScope = "user:" + userID
+	in.ActorIsAdmin = role == MemberRoleOwner || role == MemberRoleAdmin
 	return s.transitionTaskValidated(ctx, wb, taskID, in)
 }
 
+func (s *Service) ListTaskComments(ctx context.Context, userID string, projectID string, taskCodeOrID string) ([]TaskComment, error) {
+	if _, err := s.Repo.GetWorkbench(ctx, userID, projectID); err != nil {
+		return nil, err
+	}
+	return s.Repo.ListTaskComments(ctx, projectID, taskCodeOrID)
+}
+
+func (s *Service) AddTaskComment(ctx context.Context, userID string, projectID string, taskCodeOrID string, in AddTaskCommentInput) (TaskComment, error) {
+	if _, _, err := s.requireRole(ctx, userID, projectID, MemberRoleOwner, MemberRoleAdmin, MemberRoleMember); err != nil {
+		return TaskComment{}, err
+	}
+	in.AuthorUserID = userID
+	return s.addTaskCommentForProject(ctx, projectID, taskCodeOrID, in)
+}
+
+func (s *Service) addTaskCommentForProject(ctx context.Context, projectID string, taskCodeOrID string, in AddTaskCommentInput) (TaskComment, error) {
+	in.BodyMd = strings.TrimSpace(in.BodyMd)
+	if in.BodyMd == "" || len(in.BodyMd) > 4000 {
+		return TaskComment{}, fault.New(fault.Invalid, "Comment bodyMd must be 1-4000 characters")
+	}
+	in.Kind = strings.ToUpper(strings.TrimSpace(in.Kind))
+	if in.Kind == "" {
+		in.Kind = "COMMENT"
+	}
+	if !slices.Contains(allowedCommentKinds, in.Kind) {
+		return TaskComment{}, fault.New(fault.Invalid, "Invalid comment kind")
+	}
+	in.AuthorLabel = strings.TrimSpace(in.AuthorLabel)
+	if in.AuthorLabel == "" {
+		in.AuthorLabel = "member"
+	}
+	if len(in.AuthorLabel) > 120 {
+		in.AuthorLabel = in.AuthorLabel[:120]
+	}
+	comment, err := s.Repo.AddTaskComment(ctx, projectID, taskCodeOrID, in)
+	if err == nil {
+		s.publish(projectID, "task.commented", comment.TaskCode, comment.Kind)
+	}
+	return comment, err
+}
+
 func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkbench, taskID string, in TransitionTaskInput) (Task, error) {
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
 	if !slices.Contains([]string{"BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "CANCELLED"}, in.Status) {
 		return Task{}, fault.New(fault.Invalid, "Invalid target status")
+	}
+	if err := validatePlacement(in.Placement); err != nil {
+		return Task{}, err
+	}
+	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
+	if len(in.IdempotencyKey) > 120 {
+		return Task{}, fault.New(fault.Invalid, "idempotencyKey must be at most 120 characters")
+	}
+	in.BlockedReason = strings.TrimSpace(in.BlockedReason)
+	if len(in.BlockedReason) > 500 {
+		return Task{}, fault.New(fault.Invalid, "blockedReason must be at most 500 characters")
+	}
+	in.TransitionReason = strings.TrimSpace(in.TransitionReason)
+	if len(in.TransitionReason) > 500 {
+		return Task{}, fault.New(fault.Invalid, "transitionReason must be at most 500 characters")
+	}
+	if in.UpdateTaskType {
+		in.TaskType = strings.ToUpper(strings.TrimSpace(in.TaskType))
+		if !slices.Contains([]string{"FEATURE", "BUG", "REFACTOR", "DESIGN", "CHORE"}, in.TaskType) {
+			return Task{}, fault.New(fault.Invalid, "Invalid taskType")
+		}
+	}
+	if in.UpdatePriority {
+		in.Priority = strings.ToUpper(strings.TrimSpace(in.Priority))
+		if !slices.Contains([]string{"P0", "P1", "P2"}, in.Priority) {
+			return Task{}, fault.New(fault.Invalid, "Priority must be P0, P1, or P2")
+		}
 	}
 	if !in.ClearAssignee && (in.AssigneeUserID != "" || in.AssigneeLabel != "") {
 		uid, lbl, rErr := resolveAssignee(wb, in.AssigneeUserID, in.AssigneeLabel)
@@ -716,6 +787,12 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 		}
 		in.AssigneeUserID = uid
 		in.AssigneeLabel = lbl
+	}
+	if in.UpdateReviewerLabel {
+		in.ReviewerLabel = strings.TrimSpace(in.ReviewerLabel)
+		if len(in.ReviewerLabel) > 120 {
+			return Task{}, fault.New(fault.Invalid, "reviewerLabel must be at most 120 characters")
+		}
 	}
 	if in.UpdateStoryPoints && (in.StoryPoints < 0 || in.StoryPoints > 100) {
 		return Task{}, fault.New(fault.Invalid, "storyPoints must be between 0 and 100")
@@ -744,6 +821,36 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 			return Task{}, lErr
 		}
 	}
+	for _, f := range in.TouchedFiles {
+		if err := validateRepoRelativePath(f); err != nil {
+			return Task{}, err
+		}
+	}
+	if isFabricatedEvidence(in.TouchedFiles, in.VerificationSummary) {
+		return Task{}, fault.New(fault.Invalid, "INVALID_IMPLEMENTATION_RECEIPT: fabricated default evidence is not allowed; supply real touchedFiles and verificationSummary")
+	}
+	if in.UpdateFrCodes {
+		in.FrCodes = normalizeUpperCodes(in.FrCodes)
+	}
+	if in.UpdateAdrCodes {
+		in.AdrCodes = normalizeUpperCodes(in.AdrCodes)
+		for _, code := range in.AdrCodes {
+			for _, a := range wb.ADRs {
+				if a.Code == code && a.Status == "SUPERSEDED" {
+					return Task{}, fault.New(fault.Invalid, fmt.Sprintf("Cannot link task to SUPERSEDED ADR %s", code))
+				}
+			}
+		}
+	}
+	if in.UpdateMockupCodes {
+		in.MockupCodes = normalizeUpperCodes(in.MockupCodes)
+	}
+	if in.UpdateErdCodes {
+		in.ErdCodes = normalizeUpperCodes(in.ErdCodes)
+	}
+	if in.UpdateApiCodes {
+		in.ApiCodes = normalizeUpperCodes(in.ApiCodes)
+	}
 	var current *Task
 	upper := strings.ToUpper(strings.TrimSpace(taskID))
 	for i := range wb.Tasks {
@@ -755,15 +862,56 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 	if current != nil {
 		nextDeps := current.DependsOnCodes
 		if in.UpdateDependsOn {
-			nextDeps = dedupStrings(in.DependsOnCodes)
+			nextDeps = normalizeUpperCodes(in.DependsOnCodes)
 			if err := detectDependencyCycle(wb.Tasks, current.Code, nextDeps); err != nil {
 				return Task{}, err
 			}
 			in.DependsOnCodes = nextDeps
 		}
+		if current.Status == "BLOCKED" && (in.Status == "IN_REVIEW" || in.Status == "DONE") {
+			return Task{}, fault.New(fault.Duplicate, "Task is BLOCKED ("+current.BlockedReason+"); unblock to READY or IN_PROGRESS before review/completion")
+		}
+		if in.Status == "BLOCKED" {
+			effectiveBlockReason := in.BlockedReason
+			if effectiveBlockReason == "" && current.Status == "BLOCKED" {
+				effectiveBlockReason = current.BlockedReason
+			}
+			if effectiveBlockReason == "" {
+				return Task{}, fault.New(fault.Invalid, "BLOCKED_REASON_REQUIRED: blockedReason is mandatory when moving a task to BLOCKED")
+			}
+			in.BlockedReason = effectiveBlockReason
+		}
+		if current.Status == "DONE" && in.Status != "DONE" && in.Status != "CANCELLED" {
+			reason := in.TransitionReason
+			if reason == "" && in.Status == "BLOCKED" {
+				reason = in.BlockedReason
+			}
+			if reason == "" {
+				return Task{}, fault.New(fault.Invalid, "REOPEN_REASON_REQUIRED: transitionReason is mandatory when reopening a DONE task")
+			}
+		}
+		if current.Status == "IN_REVIEW" && in.Status == "IN_PROGRESS" && in.TransitionReason == "" {
+			return Task{}, fault.New(fault.Invalid, "REVISION_REASON_REQUIRED: transitionReason is mandatory when requesting revision from IN_REVIEW to IN_PROGRESS")
+		}
 		if in.Status == "IN_PROGRESS" || in.Status == "IN_REVIEW" || in.Status == "DONE" {
 			if unmet := unmetDependencies(wb.Tasks, nextDeps); len(unmet) > 0 {
 				return Task{}, fault.New(fault.Duplicate, "BLOCKED_BY_DEPENDENCIES: complete "+strings.Join(unmet, ", ")+" first")
+			}
+		}
+		if (in.Status == "IN_REVIEW" || in.Status == "DONE") && current.Status != in.Status {
+			effFiles := current.TouchedFiles
+			if len(in.TouchedFiles) > 0 {
+				effFiles = in.TouchedFiles
+			}
+			effSummary := strings.TrimSpace(current.VerificationSummary)
+			if strings.TrimSpace(in.VerificationSummary) != "" {
+				effSummary = strings.TrimSpace(in.VerificationSummary)
+			}
+			if len(effFiles) == 0 || effSummary == "" {
+				return Task{}, fault.New(fault.Invalid, "INVALID_IMPLEMENTATION_RECEIPT: touchedFiles and verificationSummary are mandatory for IN_REVIEW/DONE")
+			}
+			if isFabricatedEvidence(effFiles, effSummary) {
+				return Task{}, fault.New(fault.Invalid, "INVALID_IMPLEMENTATION_RECEIPT: existing placeholder evidence must be replaced with real touchedFiles and verificationSummary")
 			}
 		}
 		if in.Status == "DONE" {
@@ -787,11 +935,25 @@ func (s *Service) transitionTaskValidated(ctx context.Context, wb ProjectWorkben
 	if in.ActorLabel == "" {
 		in.ActorLabel = "owner"
 	}
+	if in.ActorScope == "" {
+		in.ActorScope = "actor:" + in.ActorLabel
+	}
 	updated, err := s.Repo.TransitionTask(ctx, wb.Project.ID, taskID, in)
 	if err == nil {
 		s.publish(wb.Project.ID, "task.updated", updated.Code, updated.Status)
 	}
 	return updated, err
+}
+
+func normalizeUpperCodes(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, raw := range items {
+		up := strings.ToUpper(strings.TrimSpace(raw))
+		if up != "" {
+			out = append(out, up)
+		}
+	}
+	return dedupStrings(out)
 }
 
 func (s *Service) GetTaskCapsule(ctx context.Context, ownerUserID string, projectID string, taskCodeOrID string) (TaskCapsule, error) {

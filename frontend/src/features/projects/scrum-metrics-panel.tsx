@@ -438,9 +438,33 @@ export function ScrumMetricsPanel({
           <span className="mono">{`${metrics.completedPoints} / ${metrics.totalPoints} pts selesai`}</span>
         </div>
         <div className="metric-card">
-          <span className="quiet">Cycle Time Rata-rata</span>
-          <span className="metric-value">{`${metrics.avgCycleTimeHrs.toFixed(1)} j`}</span>
-          <span className="mono">IN_PROGRESS -&gt; DONE</span>
+          <span className="quiet">Cycle Time (Rata-rata · P50 · P85)</span>
+          <span className="metric-value">
+            {metrics.cycleTimeSampleSize > 0
+              ? `${metrics.avgCycleTimeHrs.toFixed(1)} j`
+              : "Belum cukup sampel"}
+          </span>
+          <span className="mono">
+            {metrics.cycleTimeSampleSize > 0
+              ? `P50 ${metrics.cycleTimeP50Hrs.toFixed(1)}j · P85 ${metrics.cycleTimeP85Hrs.toFixed(1)}j (n=${metrics.cycleTimeSampleSize})`
+              : "IN_PROGRESS -> DONE (n=0)"}
+          </span>
+        </div>
+        <div className="metric-card">
+          <span className="quiet">WIP Aktif vs Dalam Alur</span>
+          <span className="metric-value">
+            {`${metrics.activeWipCount} / ${workbench.project.wipLimit}`}
+          </span>
+          <span className="mono">
+            {`Alur: ${metrics.inFlowWipCount} (Blokir ${metrics.blockedCount} · Review ${metrics.reviewCount})`}
+          </span>
+        </div>
+        <div className="metric-card">
+          <span className="quiet">Throughput &amp; Buka Ulang</span>
+          <span className="metric-value">{`${metrics.completedUniqueCount} unik`}</span>
+          <span className="mono">
+            {`Selesai ${metrics.completedEventsCount}x · Reopen ${metrics.reopenEventsCount}x · Batal ${metrics.cancelledCount}`}
+          </span>
         </div>
         <div className="metric-card">
           <span className="quiet">Rasio REFACTOR</span>

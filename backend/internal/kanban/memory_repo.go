@@ -2,6 +2,7 @@ package kanban
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +14,11 @@ import (
 	"github.com/google/uuid"
 	"minikanban/backend/internal/fault"
 )
+
+type memIdempotencyRecord struct {
+	PayloadHash  string
+	ResponseJSON []byte
+}
 
 var taskCodeMentionPattern = regexp.MustCompile(`(?i)\bTASK-[0-9]{1,6}\b`)
 
@@ -38,16 +44,20 @@ type projectState struct {
 	erdEntities   map[string]ERDEntity
 	apiContracts  map[string]APIContract
 	tasks         map[string]Task
+	comments      map[string][]TaskComment
+	statusEvents  []TaskStatusEvent
+	idempotency   map[string]memIdempotencyRecord
 	impactByIdem  map[string]ADRAcceptOutcome
 	audits        []AgentAuditEntry
 }
 
 type MemoryRepository struct {
-	mu           sync.Mutex
-	projects     map[string]*projectState
-	apiKeys      map[string]StoredAPIKey
-	usersByEmail map[string]memUser
-	auditSeq     int64
+	mu             sync.Mutex
+	projects       map[string]*projectState
+	apiKeys        map[string]StoredAPIKey
+	usersByEmail   map[string]memUser
+	auditSeq       int64
+	statusEventSeq int64
 }
 
 func NewMemoryRepository() *MemoryRepository {
@@ -117,6 +127,7 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		DefaultDodTemplate:  dodTpl,
 		LeaseTTLMinutes:     in.LeaseTTLMinutes,
 		CustomLabels:        labels,
+		OrderVersion:        1,
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
@@ -176,6 +187,9 @@ func (m *MemoryRepository) CreateProject(_ context.Context, ownerUserID string, 
 		erdEntities:  map[string]ERDEntity{},
 		apiContracts: map[string]APIContract{},
 		tasks:        map[string]Task{},
+		comments:     map[string][]TaskComment{},
+		statusEvents: []TaskStatusEvent{},
+		idempotency:  map[string]memIdempotencyRecord{},
 		impactByIdem: map[string]ADRAcceptOutcome{},
 		audits:       []AgentAuditEntry{},
 	}
@@ -507,6 +521,8 @@ func (m *MemoryRepository) AcceptADRAndApplyImpact(_ context.Context, projectID 
 					Priority:             "P0",
 					DriftStatus:          "CLEAN",
 					Version:              1,
+					Position:             m.nextPositionLocked(st, "BACKLOG"),
+					StatusChangedAt:      now,
 					FrCodes:              append([]string{}, existingTask.FrCodes...),
 					AdrCodes:             newAdrs,
 					MockupCodes:          append([]string{}, existingTask.MockupCodes...),
@@ -515,6 +531,8 @@ func (m *MemoryRepository) AcceptADRAndApplyImpact(_ context.Context, projectID 
 					UpdatedAt:            now,
 				}
 				st.tasks[refID] = refactorTask
+				st.project.OrderVersion++
+				m.appendStatusEventLocked(st, refactorTask.ID, refactorTask.Code, "CREATED", "BACKLOG", "Auto-spawned by "+adr.Code, actorLabel, now)
 				outcome.SpawnedTaskCodes = append(outcome.SpawnedTaskCodes, refCode)
 			case "IN_PROGRESS":
 				existingTask.Status = "BLOCKED"
@@ -522,9 +540,13 @@ func (m *MemoryRepository) AcceptADRAndApplyImpact(_ context.Context, projectID 
 				existingTask.BlockedReason = fmt.Sprintf("BLOCKED_BY_ADR_SUPERSESSION: %s digantikan oleh %s", oldADR.Code, adr.Code)
 				existingTask.ClaimedByAgent = ""
 				existingTask.LeaseExpiresAt = nil
+				existingTask.Position = m.nextPositionLocked(st, "BLOCKED")
+				existingTask.StatusChangedAt = now
 				existingTask.Version++
 				existingTask.UpdatedAt = now
 				st.tasks[existingTask.ID] = existingTask
+				st.project.OrderVersion++
+				m.appendStatusEventLocked(st, existingTask.ID, existingTask.Code, "IN_PROGRESS", "BLOCKED", existingTask.BlockedReason, actorLabel, now)
 				outcome.BlockedTaskCodes = append(outcome.BlockedTaskCodes, existingTask.Code)
 			case "BACKLOG", "READY":
 				existingTask.AdrCodes = replaceCode(existingTask.AdrCodes, oldADR.Code, adr.Code)
@@ -571,6 +593,8 @@ func (m *MemoryRepository) CreateTask(_ context.Context, projectID string, in Cr
 		Priority:             in.Priority,
 		DriftStatus:          "CLEAN",
 		Version:              1,
+		Position:             m.nextPositionLocked(st, in.Status),
+		StatusChangedAt:      now,
 		AssigneeUserID:       in.AssigneeUserID,
 		AssigneeLabel:        in.AssigneeLabel,
 		EpicCode:             in.EpicCode,
@@ -588,11 +612,13 @@ func (m *MemoryRepository) CreateTask(_ context.Context, projectID string, in Cr
 		UpdatedAt:            now,
 	}
 	st.tasks[id] = task
+	st.project.OrderVersion++
+	m.appendStatusEventLocked(st, task.ID, task.Code, "CREATED", task.Status, "Created", actorLabel, now)
 	m.appendAuditLocked(st, apiKeyPrefix, actorLabel, "task.create", code, in.Status, in.Title)
 	return task, nil
 }
 
-func (m *MemoryRepository) ClaimTaskLease(_ context.Context, projectID string, taskCodeOrID string, agentLabel string, _ string, apiKeyPrefix string, leaseUntil time.Time) (Task, error) {
+func (m *MemoryRepository) ClaimTaskLease(_ context.Context, projectID string, taskCodeOrID string, agentLabel string, apiKeyID string, apiKeyPrefix string, leaseUntil time.Time) (Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.projects[projectID]
@@ -613,9 +639,20 @@ func (m *MemoryRepository) ClaimTaskLease(_ context.Context, projectID string, t
 	if task.LeaseExpiresAt != nil && task.LeaseExpiresAt.After(now) && task.ClaimedByAgent != "" && task.ClaimedByAgent != agentLabel {
 		return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("Task lease active by %s until %s", task.ClaimedByAgent, task.LeaseExpiresAt.Format(time.RFC3339)))
 	}
+	prevStatus := task.Status
+	if prevStatus != "IN_PROGRESS" {
+		activeWIP := m.countStatusLocked(st, "IN_PROGRESS", task.ID)
+		if activeWIP >= st.project.WipLimit {
+			return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("WIP_LIMIT_REACHED: IN_PROGRESS is full (%d/%d). Complete or release an active card first.", activeWIP, st.project.WipLimit))
+		}
+		task.Position = m.nextPositionLocked(st, "IN_PROGRESS")
+		task.StatusChangedAt = now
+		st.project.OrderVersion++
+	}
 	exp := leaseUntil.UTC()
 	task.Status = "IN_PROGRESS"
 	task.ClaimedByAgent = agentLabel
+	task.ClaimedAPIKeyID = apiKeyID
 	task.LeaseExpiresAt = &exp
 	if task.StartedAt == nil {
 		task.StartedAt = &now
@@ -623,7 +660,10 @@ func (m *MemoryRepository) ClaimTaskLease(_ context.Context, projectID string, t
 	task.Version++
 	task.UpdatedAt = now
 	st.tasks[task.ID] = task
-	m.appendAuditLocked(st, apiKeyPrefix, agentLabel, "claim_and_get_task_capsule", task.Code, "IN_PROGRESS", "Claimed 30m agent execution lease")
+	if prevStatus != "IN_PROGRESS" {
+		m.appendStatusEventLocked(st, task.ID, task.Code, prevStatus, "IN_PROGRESS", "Claimed agent lease", agentLabel, now)
+	}
+	m.appendAuditLocked(st, apiKeyPrefix, agentLabel, "claim_and_get_task_capsule", task.Code, "IN_PROGRESS", "Claimed agent execution lease")
 	return task, nil
 }
 
@@ -634,15 +674,40 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 	if !ok {
 		return Task{}, fault.New(fault.Missing, "Project not found")
 	}
+	idemCompound := ""
+	payloadHash := ""
+	if in.IdempotencyKey != "" {
+		idemCompound = in.ActorScope + "|task.transition|" + in.IdempotencyKey
+		payloadHash = computeTransitionPayloadHash(taskCodeOrID, in)
+		if existing, found := st.idempotency[idemCompound]; found {
+			if existing.PayloadHash != payloadHash {
+				return Task{}, fault.New(fault.Duplicate, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD: use a new idempotencyKey for a different change")
+			}
+			var replayed Task
+			if err := json.Unmarshal(existing.ResponseJSON, &replayed); err == nil {
+				return replayed, nil
+			}
+		}
+	}
+	if in.ExpectedOrderVersion > 0 && st.project.OrderVersion != in.ExpectedOrderVersion {
+		return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("ORDER_VERSION_CONFLICT: board order is at r%d", st.project.OrderVersion))
+	}
 	task, found := findTaskLocked(st, taskCodeOrID)
 	if !found {
 		return Task{}, fault.New(fault.Missing, "Task not found")
 	}
+	now := time.Now().UTC()
 	if task.Status == "BLOCKED" && (in.Status == "IN_REVIEW" || in.Status == "DONE") {
 		return Task{}, fault.New(fault.Duplicate, "Task is BLOCKED by upstream ADR change: "+task.BlockedReason)
 	}
 	if in.ExpectedVersion > 0 && task.Version != in.ExpectedVersion {
 		return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("Version conflict: task is at v%d", task.Version))
+	}
+	if task.LeaseExpiresAt != nil && task.LeaseExpiresAt.After(now) && task.ClaimedByAgent != "" && !in.ActorIsAdmin && in.APIKeyPrefix != "" {
+		sameKey := task.ClaimedAPIKeyID != "" && in.APIKeyID != "" && task.ClaimedAPIKeyID == in.APIKeyID
+		if !sameKey && in.ActorLabel != task.ClaimedByAgent {
+			return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("LEASE_HELD_BY_OTHER: task lease is active by %s until %s", task.ClaimedByAgent, task.LeaseExpiresAt.Format(time.RFC3339)))
+		}
 	}
 	for _, code := range in.CompliedAdrCodes {
 		for _, adr := range st.adrs {
@@ -651,15 +716,57 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 			}
 		}
 	}
-	now := time.Now().UTC()
+	prevStatus := task.Status
+	if in.Status == "IN_PROGRESS" && prevStatus != "IN_PROGRESS" {
+		activeWIP := m.countStatusLocked(st, "IN_PROGRESS", task.ID)
+		if activeWIP >= st.project.WipLimit {
+			return Task{}, fault.New(fault.Duplicate, fmt.Sprintf("WIP_LIMIT_REACHED: IN_PROGRESS is full (%d/%d). Complete or release an active card first.", activeWIP, st.project.WipLimit))
+		}
+	}
+	siblings := m.columnTasksLocked(st, in.Status)
+	newPos, reindexed, posChanged, posErr := planColumnPosition(siblings, task, prevStatus == in.Status, in.Placement)
+	if posErr != nil {
+		return Task{}, posErr
+	}
+	nonPosChanged := hasNonPositionalMutation(in, task)
+	if !posChanged && !nonPosChanged {
+		if idemCompound != "" {
+			raw, _ := json.Marshal(task)
+			st.idempotency[idemCompound] = memIdempotencyRecord{PayloadHash: payloadHash, ResponseJSON: raw}
+		}
+		return task, nil
+	}
+
+	for siblingID, nextPos := range reindexed {
+		if sib, exists := st.tasks[siblingID]; exists {
+			sib.Position = nextPos
+			st.tasks[siblingID] = sib
+		}
+	}
+	task.Position = newPos
 	task.Status = in.Status
 	if in.Status == "BLOCKED" {
 		task.BlockedReason = in.BlockedReason
 	} else {
 		task.BlockedReason = ""
 	}
+	if in.UpdateTaskType {
+		task.TaskType = in.TaskType
+	}
+	if in.UpdatePriority {
+		task.Priority = in.Priority
+	}
 	if len(in.TouchedFiles) > 0 {
 		task.TouchedFiles = dedupStrings(in.TouchedFiles)
+	}
+	if in.UpdateFrCodes {
+		task.FrCodes = dedupStrings(in.FrCodes)
+	}
+	if in.UpdateAdrCodes {
+		task.AdrCodes = dedupStrings(in.AdrCodes)
+	}
+	if in.UpdateMockupCodes {
+		task.MockupCodes = dedupStrings(in.MockupCodes)
 	}
 	if len(in.CompliedAdrCodes) > 0 {
 		task.AdrCodes = dedupStrings(append(task.AdrCodes, in.CompliedAdrCodes...))
@@ -680,6 +787,9 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 		if in.AssigneeLabel != "" {
 			task.AssigneeLabel = in.AssigneeLabel
 		}
+	}
+	if in.UpdateReviewerLabel {
+		task.ReviewerLabel = in.ReviewerLabel
 	}
 	if in.UpdateEpicCode {
 		task.EpicCode = in.EpicCode
@@ -722,21 +832,161 @@ func (m *MemoryRepository) TransitionTask(_ context.Context, projectID string, t
 			task.StartedAt = &now
 		}
 		task.CompletedAt = &now
+		task.DriftStatus = "CLEAN"
 	}
-	if in.Status == "DONE" || in.Status == "IN_REVIEW" || in.Status == "READY" {
+	if prevStatus == "DONE" && in.Status != "DONE" && in.Status != "CANCELLED" {
+		task.ReopenCount++
+	}
+	if in.ReleaseLease || in.Status == "BACKLOG" || in.Status == "READY" || in.Status == "BLOCKED" || in.Status == "CANCELLED" {
 		task.LeaseExpiresAt = nil
-		if in.Status == "READY" {
-			task.ClaimedByAgent = ""
+		task.ClaimedByAgent = ""
+		task.ClaimedAPIKeyID = ""
+	} else if in.Status == "DONE" || in.Status == "IN_REVIEW" {
+		task.LeaseExpiresAt = nil
+	}
+	if prevStatus != in.Status {
+		task.StatusChangedAt = now
+		reason := in.TransitionReason
+		if in.Status == "BLOCKED" && reason == "" {
+			reason = in.BlockedReason
 		}
-		if in.Status == "DONE" {
-			task.DriftStatus = "CLEAN"
+		m.appendStatusEventLocked(st, task.ID, task.Code, prevStatus, in.Status, reason, in.ActorLabel, now)
+		if in.Status == "BLOCKED" && in.BlockedReason != "" {
+			m.appendCommentLocked(st, task, "", in.ActorLabel, "BLOCK_NOTE", in.BlockedReason, now)
+		} else if prevStatus == "IN_REVIEW" && in.Status == "IN_PROGRESS" && in.TransitionReason != "" {
+			m.appendCommentLocked(st, task, "", in.ActorLabel, "REVISION_REQUEST", in.TransitionReason, now)
+		} else if prevStatus == "DONE" && in.Status != "DONE" && in.TransitionReason != "" {
+			m.appendCommentLocked(st, task, "", in.ActorLabel, "REOPEN_NOTE", in.TransitionReason, now)
 		}
+	}
+	if prevStatus != in.Status || posChanged {
+		st.project.OrderVersion++
 	}
 	task.Version++
 	task.UpdatedAt = now
 	st.tasks[task.ID] = task
-	m.appendAuditLocked(st, in.APIKeyPrefix, in.ActorLabel, "update_task_progress", task.Code, in.Status, in.VerificationSummary)
+	if idemCompound != "" {
+		raw, _ := json.Marshal(task)
+		st.idempotency[idemCompound] = memIdempotencyRecord{PayloadHash: payloadHash, ResponseJSON: raw}
+	}
+	summary := in.VerificationSummary
+	if summary == "" {
+		summary = in.TransitionReason
+	}
+	if summary == "" && in.Status == "BLOCKED" {
+		summary = in.BlockedReason
+	}
+	m.appendAuditLocked(st, in.APIKeyPrefix, in.ActorLabel, "update_task_progress", task.Code, in.Status, summary)
 	return task, nil
+}
+
+func (m *MemoryRepository) ListTaskComments(_ context.Context, projectID string, taskCodeOrID string) ([]TaskComment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return nil, fault.New(fault.Missing, "Project not found")
+	}
+	task, found := findTaskLocked(st, taskCodeOrID)
+	if !found {
+		return nil, fault.New(fault.Missing, "Task not found")
+	}
+	items := st.comments[task.ID]
+	if len(items) == 0 {
+		return []TaskComment{}, nil
+	}
+	out := make([]TaskComment, len(items))
+	copy(out, items)
+	return out, nil
+}
+
+func (m *MemoryRepository) AddTaskComment(_ context.Context, projectID string, taskCodeOrID string, in AddTaskCommentInput) (TaskComment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.projects[projectID]
+	if !ok {
+		return TaskComment{}, fault.New(fault.Missing, "Project not found")
+	}
+	task, found := findTaskLocked(st, taskCodeOrID)
+	if !found {
+		return TaskComment{}, fault.New(fault.Missing, "Task not found")
+	}
+	now := time.Now().UTC()
+	comment := m.appendCommentLocked(st, task, in.AuthorUserID, in.AuthorLabel, in.Kind, in.BodyMd, now)
+	m.appendAuditLocked(st, in.APIKeyPrefix, in.AuthorLabel, "task.comment", task.Code, in.Kind, in.BodyMd[:min(80, len(in.BodyMd))])
+	return comment, nil
+}
+
+func (m *MemoryRepository) appendCommentLocked(st *projectState, task Task, authorUserID string, authorLabel string, kind string, bodyMd string, now time.Time) TaskComment {
+	c := TaskComment{
+		ID:           uuid.NewString(),
+		ProjectID:    st.project.ID,
+		TaskID:       task.ID,
+		TaskCode:     task.Code,
+		AuthorUserID: authorUserID,
+		AuthorLabel:  authorLabel,
+		Kind:         kind,
+		BodyMd:       bodyMd,
+		Mentions:     extractMentions(bodyMd),
+		CreatedAt:    now,
+	}
+	st.comments[task.ID] = append(st.comments[task.ID], c)
+	return c
+}
+
+func (m *MemoryRepository) appendStatusEventLocked(st *projectState, taskID string, taskCode string, fromStatus string, toStatus string, reason string, actorLabel string, now time.Time) {
+	m.statusEventSeq++
+	ev := TaskStatusEvent{
+		ID:         m.statusEventSeq,
+		ProjectID:  st.project.ID,
+		TaskID:     taskID,
+		TaskCode:   taskCode,
+		FromStatus: fromStatus,
+		ToStatus:   toStatus,
+		Reason:     reason,
+		ActorLabel: actorLabel,
+		CreatedAt:  now,
+	}
+	st.statusEvents = append([]TaskStatusEvent{ev}, st.statusEvents...)
+	if len(st.statusEvents) > 200 {
+		st.statusEvents = st.statusEvents[:200]
+	}
+}
+
+func (m *MemoryRepository) countStatusLocked(st *projectState, status string, excludeID string) int {
+	n := 0
+	for _, t := range st.tasks {
+		if t.Status == status && t.ID != excludeID {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *MemoryRepository) columnTasksLocked(st *projectState, status string) []Task {
+	out := []Task{}
+	for _, t := range st.tasks {
+		if t.Status == status {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Position != out[j].Position {
+			return out[i].Position < out[j].Position
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *MemoryRepository) nextPositionLocked(st *projectState, status string) int64 {
+	var maxPos int64
+	for _, t := range st.tasks {
+		if t.Status == status && t.Position > maxPos {
+			maxPos = t.Position
+		}
+	}
+	return maxPos + PositionStep
 }
 
 func (m *MemoryRepository) CreateAPIKey(_ context.Context, projectID string, _ string, name string, prefix string, secretHash string, scopes []string, expiresAt *time.Time) (APIKeyView, error) {
@@ -1024,7 +1274,15 @@ func (m *MemoryRepository) sortedTasksLocked(st *projectState) []Task {
 	for _, t := range st.tasks {
 		tasks = append(tasks, t)
 	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].Code < tasks[j].Code })
+	sort.Slice(tasks, func(i, j int) bool {
+		if tasks[i].Position != tasks[j].Position {
+			return tasks[i].Position < tasks[j].Position
+		}
+		if tasks[i].Code != tasks[j].Code {
+			return tasks[i].Code < tasks[j].Code
+		}
+		return tasks[i].ID < tasks[j].ID
+	})
 	return tasks
 }
 
@@ -1108,6 +1366,7 @@ func (m *MemoryRepository) snapshotLocked(st *projectState) ProjectWorkbench {
 		ERDEntities:  erds,
 		APIContracts: apis,
 		Tasks:        m.sortedTasksLocked(st),
+		StatusEvents: append([]TaskStatusEvent{}, st.statusEvents...),
 		APIKeys:      keys,
 		AuditLogs:    append([]AgentAuditEntry{}, st.audits...),
 	}

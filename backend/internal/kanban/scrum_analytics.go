@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"minikanban/backend/internal/fault"
 )
@@ -14,7 +15,7 @@ func detectDependencyCycle(tasks []Task, taskCode string, deps []string) error {
 	cleanDeps := dedupStrings(deps)
 	upperCode := strings.ToUpper(strings.TrimSpace(taskCode))
 	if upperCode != "" && slices.Contains(cleanDeps, upperCode) {
-		return fault.New(fault.Invalid, fmt.Sprintf("Task %s cannot depend on itself", upperCode))
+		return fault.New(fault.Invalid, fmt.Sprintf("DAG_CYCLE_DETECTED: %s -> %s (cannot depend on itself)", upperCode, upperCode))
 	}
 	graph := map[string][]string{}
 	for _, t := range tasks {
@@ -25,20 +26,30 @@ func detectDependencyCycle(tasks []Task, taskCode string, deps []string) error {
 	}
 	visiting := map[string]bool{}
 	visited := map[string]bool{}
+	var stack []string
+	var cycleChain []string
 	var dfs func(node string) bool
 	dfs = func(node string) bool {
 		if visiting[node] {
+			idx := slices.Index(stack, node)
+			if idx >= 0 {
+				cycleChain = append(append([]string{}, stack[idx:]...), node)
+			} else {
+				cycleChain = []string{node, node}
+			}
 			return true
 		}
 		if visited[node] {
 			return false
 		}
 		visiting[node] = true
+		stack = append(stack, node)
 		for _, next := range graph[node] {
 			if dfs(strings.ToUpper(next)) {
 				return true
 			}
 		}
+		stack = stack[:len(stack)-1]
 		visiting[node] = false
 		visited[node] = true
 		return false
@@ -50,7 +61,7 @@ func detectDependencyCycle(tasks []Task, taskCode string, deps []string) error {
 	sort.Strings(nodes)
 	for _, n := range nodes {
 		if dfs(n) {
-			return fault.New(fault.Invalid, "DAG_CYCLE_DETECTED: circular dependency detected around "+n)
+			return fault.New(fault.Invalid, "DAG_CYCLE_DETECTED: "+strings.Join(cycleChain, " -> "))
 		}
 	}
 	return nil
@@ -90,7 +101,8 @@ func computeSprintMetrics(wb ProjectWorkbench) SprintMetrics {
 	totalTasks := len(wb.Tasks)
 	refactorTasks := 0
 	var cycleSum float64
-	cycleCount := 0
+	cycleSamples := []float64{}
+	now := time.Now().UTC()
 
 	sprintCommitted := map[string]int{}
 	sprintCompleted := map[string]int{}
@@ -99,9 +111,46 @@ func computeSprintMetrics(wb ProjectWorkbench) SprintMetrics {
 		if t.TaskType == "REFACTOR" {
 			refactorTasks++
 		}
+		switch t.Status {
+		case "IN_PROGRESS":
+			metrics.ActiveWipCount++
+			metrics.InFlowWipCount++
+		case "BLOCKED":
+			metrics.BlockedCount++
+			metrics.InFlowWipCount++
+			refTime := t.StatusChangedAt
+			if refTime.IsZero() {
+				refTime = t.UpdatedAt
+			}
+			if !refTime.IsZero() && now.After(refTime) {
+				age := now.Sub(refTime).Hours()
+				if age > metrics.OldestBlockedAgeHrs {
+					metrics.OldestBlockedAgeHrs = math.Round(age*10) / 10
+				}
+			}
+		case "IN_REVIEW":
+			metrics.ReviewCount++
+			metrics.InFlowWipCount++
+			refTime := t.StatusChangedAt
+			if refTime.IsZero() {
+				refTime = t.UpdatedAt
+			}
+			if !refTime.IsZero() && now.After(refTime) {
+				age := now.Sub(refTime).Hours()
+				if age > metrics.OldestReviewAgeHrs {
+					metrics.OldestReviewAgeHrs = math.Round(age*10) / 10
+				}
+			}
+		case "DONE":
+			metrics.CompletedUniqueCount++
+		case "CANCELLED":
+			metrics.CancelledCount++
+		}
+		metrics.ReopenEventsCount += t.ReopenCount
 		if t.StartedAt != nil && t.CompletedAt != nil && !t.CompletedAt.Before(*t.StartedAt) {
-			cycleSum += t.CompletedAt.Sub(*t.StartedAt).Hours()
-			cycleCount++
+			hrs := t.CompletedAt.Sub(*t.StartedAt).Hours()
+			cycleSum += hrs
+			cycleSamples = append(cycleSamples, hrs)
 		}
 		if t.SprintCode != "" {
 			sprintCommitted[t.SprintCode] += t.StoryPoints
@@ -118,9 +167,22 @@ func computeSprintMetrics(wb ProjectWorkbench) SprintMetrics {
 		}
 	}
 
+	for _, ev := range wb.StatusEvents {
+		if ev.ToStatus == "DONE" && ev.FromStatus != "DONE" {
+			metrics.CompletedEventsCount++
+		}
+	}
+	if metrics.CompletedEventsCount < metrics.CompletedUniqueCount {
+		metrics.CompletedEventsCount = metrics.CompletedUniqueCount
+	}
+
 	metrics.RemainingPoints = max(0, metrics.TotalPoints-metrics.CompletedPoints)
-	if cycleCount > 0 {
-		metrics.AvgCycleTimeHrs = math.Round((cycleSum/float64(cycleCount))*10) / 10
+	metrics.CycleTimeSampleSize = len(cycleSamples)
+	if len(cycleSamples) > 0 {
+		sort.Float64s(cycleSamples)
+		metrics.AvgCycleTimeHrs = math.Round((cycleSum/float64(len(cycleSamples)))*10) / 10
+		metrics.CycleTimeP50Hrs = math.Round(percentileFloat(cycleSamples, 0.50)*10) / 10
+		metrics.CycleTimeP85Hrs = math.Round(percentileFloat(cycleSamples, 0.85)*10) / 10
 	}
 	if totalTasks > 0 {
 		metrics.RefactorRatioPct = math.Round((float64(refactorTasks)/float64(totalTasks))*1000) / 10
@@ -235,6 +297,23 @@ func sortedKeys(set map[string]struct{}) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func percentileFloat(sorted []float64, p float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	if len(sorted) == 1 {
+		return sorted[0]
+	}
+	idx := int(math.Ceil(p*float64(len(sorted)))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(sorted) {
+		idx = len(sorted) - 1
+	}
+	return sorted[idx]
 }
 
 func erdBreakingChange(oldEntity ERDEntity, nextColumns []ERDColumn) bool {

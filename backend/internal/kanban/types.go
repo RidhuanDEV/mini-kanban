@@ -57,6 +57,7 @@ type Project struct {
 	DefaultDodTemplate  []string  `json:"defaultDodTemplate"`
 	LeaseTTLMinutes     int       `json:"leaseTtlMinutes"`
 	CustomLabels        []string  `json:"customLabels"`
+	OrderVersion        int64     `json:"orderVersion"`
 	TaskCount           int       `json:"taskCount"`
 	ActiveADRs          int       `json:"activeAdrs"`
 	DriftCount          int       `json:"driftCount"`
@@ -139,7 +140,12 @@ type Task struct {
 	DriftStatus          string          `json:"driftStatus"`
 	BlockedReason        string          `json:"blockedReason"`
 	Version              int             `json:"version"`
+	Position             int64           `json:"position"`
+	ReopenCount          int             `json:"reopenCount"`
+	StatusChangedAt      time.Time       `json:"statusChangedAt"`
+	ReviewerLabel        string          `json:"reviewerLabel"`
 	ClaimedByAgent       string          `json:"claimedByAgent"`
+	ClaimedAPIKeyID      string          `json:"-"`
 	LeaseExpiresAt       *time.Time      `json:"leaseExpiresAt,omitempty"`
 	AssigneeUserID       string          `json:"assigneeUserId"`
 	AssigneeLabel        string          `json:"assigneeLabel"`
@@ -206,8 +212,47 @@ type ProjectWorkbench struct {
 	Tasks        []Task            `json:"tasks"`
 	Metrics      SprintMetrics     `json:"metrics"`
 	RTM          []RTMRow          `json:"rtm"`
+	StatusEvents []TaskStatusEvent `json:"statusEvents"`
 	APIKeys      []APIKeyView      `json:"apiKeys"`
 	AuditLogs    []AgentAuditEntry `json:"auditLogs"`
+}
+
+type TaskPlacement struct {
+	Mode       string `json:"mode"`
+	AnchorCode string `json:"anchorCode,omitempty"`
+}
+
+type TaskComment struct {
+	ID           string    `json:"id"`
+	ProjectID    string    `json:"projectId"`
+	TaskID       string    `json:"taskId"`
+	TaskCode     string    `json:"taskCode"`
+	AuthorUserID string    `json:"authorUserId"`
+	AuthorLabel  string    `json:"authorLabel"`
+	Kind         string    `json:"kind"`
+	BodyMd       string    `json:"bodyMd"`
+	Mentions     []string  `json:"mentions"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+type AddTaskCommentInput struct {
+	AuthorUserID string
+	AuthorLabel  string
+	Kind         string
+	BodyMd       string
+	APIKeyPrefix string
+}
+
+type TaskStatusEvent struct {
+	ID         int64     `json:"id"`
+	ProjectID  string    `json:"projectId"`
+	TaskID     string    `json:"taskId"`
+	TaskCode   string    `json:"taskCode"`
+	FromStatus string    `json:"fromStatus"`
+	ToStatus   string    `json:"toStatus"`
+	Reason     string    `json:"reason"`
+	ActorLabel string    `json:"actorLabel"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type ImpactTaskItem struct {
@@ -351,7 +396,16 @@ type CreateTaskInput struct {
 type TransitionTaskInput struct {
 	Status                     string
 	ExpectedVersion            int
+	ExpectedOrderVersion       int64
+	Placement                  *TaskPlacement
+	IdempotencyKey             string
+	TransitionReason           string
+	ReleaseLease               bool
 	BlockedReason              string
+	TaskType                   string
+	UpdateTaskType             bool
+	Priority                   string
+	UpdatePriority             bool
 	Title                      string
 	UpdateTitle                bool
 	DescriptionMd              string
@@ -363,6 +417,8 @@ type TransitionTaskInput struct {
 	AssigneeUserID             string
 	AssigneeLabel              string
 	ClearAssignee              bool
+	ReviewerLabel              string
+	UpdateReviewerLabel        bool
 	EpicCode                   string
 	UpdateEpicCode             bool
 	SprintCode                 string
@@ -371,6 +427,12 @@ type TransitionTaskInput struct {
 	UpdateStoryPoints          bool
 	DependsOnCodes             []string
 	UpdateDependsOn            bool
+	FrCodes                    []string
+	UpdateFrCodes              bool
+	AdrCodes                   []string
+	UpdateAdrCodes             bool
+	MockupCodes                []string
+	UpdateMockupCodes          bool
 	ErdCodes                   []string
 	UpdateErdCodes             bool
 	ApiCodes                   []string
@@ -382,6 +444,9 @@ type TransitionTaskInput struct {
 	GitCommitSha               string
 	CompliedAdrCodes           []string
 	ActorLabel                 string
+	ActorScope                 string
+	ActorIsAdmin               bool
+	APIKeyID                   string
 	APIKeyPrefix               string
 }
 
@@ -454,6 +519,8 @@ type Repository interface {
 	CreateTask(ctx context.Context, projectID string, in CreateTaskInput, actorLabel string, apiKeyPrefix string) (Task, error)
 	ClaimTaskLease(ctx context.Context, projectID string, taskCodeOrID string, agentLabel string, apiKeyID string, apiKeyPrefix string, leaseUntil time.Time) (Task, error)
 	TransitionTask(ctx context.Context, projectID string, taskCodeOrID string, in TransitionTaskInput) (Task, error)
+	ListTaskComments(ctx context.Context, projectID string, taskCodeOrID string) ([]TaskComment, error)
+	AddTaskComment(ctx context.Context, projectID string, taskCodeOrID string, in AddTaskCommentInput) (TaskComment, error)
 	CreateAPIKey(ctx context.Context, projectID string, creatorUserID string, name string, prefix string, secretHash string, scopes []string, expiresAt *time.Time) (APIKeyView, error)
 	RevokeAPIKey(ctx context.Context, projectID string, keyID string) error
 	FindAPIKeyByPrefix(ctx context.Context, prefix string) (*StoredAPIKey, error)

@@ -19,6 +19,7 @@ interface Resources {
   readonly permissions: schema.Permission;
   readonly projects: schema.Project;
   readonly capsules: schema.TaskCapsule;
+  readonly comments: schema.TaskComment;
   readonly impacts: schema.ADRImpactPreview;
   readonly progress: schema.ProgressMarkdownResult;
 }
@@ -306,7 +307,7 @@ export const endpoints = {
       body: schema.transitionTask,
       query: schema.none,
       data: schema.task,
-      changes: ["projects", "capsules", "impacts", "progress"],
+      changes: ["projects", "capsules", "comments", "impacts", "progress"],
     }),
     capsule: define({
       ...reads,
@@ -315,6 +316,24 @@ export const endpoints = {
       resource: "capsules",
       query: schema.none,
       data: schema.taskCapsule,
+    }),
+    listTaskComments: define({
+      ...reads,
+      path: "/api/projects/{id}/tasks/{taskId}/comments",
+      access: "session",
+      resource: "comments",
+      query: schema.none,
+      data: z.array(schema.taskComment),
+    }),
+    addTaskComment: define({
+      method: "POST",
+      path: "/api/projects/{id}/tasks/{taskId}/comments",
+      access: "session",
+      resource: "comments",
+      body: schema.addTaskComment,
+      query: schema.none,
+      data: schema.taskComment,
+      changes: ["comments", "projects"],
     }),
     createApiKey: define({
       method: "POST",

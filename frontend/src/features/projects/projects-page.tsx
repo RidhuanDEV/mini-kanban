@@ -149,7 +149,11 @@ function CreateProjectDialog({
 function WorkbenchView({ projectId }: { projectId: string }) {
   const { api } = useServices();
   const [tab, setTab] = useState<ActiveTab>("kanban");
-  const liveStatus = useProjectEvents(projectId);
+  const [dragActive, setDragActive] = useState(false);
+  const { status: liveStatus, pendingWhilePaused } = useProjectEvents(
+    projectId,
+    dragActive,
+  );
   const query = useQuery(
     queryFor(api, endpoints.projects.overview, {
       params: { id: projectId },
@@ -247,7 +251,13 @@ function WorkbenchView({ projectId }: { projectId: string }) {
             </Button>
           </div>
 
-          {tab === "kanban" && <KanbanBoardPanel workbench={data} />}
+          {tab === "kanban" && (
+            <KanbanBoardPanel
+              workbench={data}
+              pendingSseUpdate={pendingWhilePaused}
+              onDragActiveChange={setDragActive}
+            />
+          )}
           {tab === "specs" && <AdrSpecPanel workbench={data} />}
           {tab === "erd" && <ErdApiPanel workbench={data} />}
           {tab === "scrum" && <ScrumMetricsPanel workbench={data} />}
