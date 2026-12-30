@@ -1,10 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type WheelEvent,
+} from "react";
 import { useAction } from "@/app/queries";
 import { useServices } from "@/app/services";
-import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { SelectField, TextField } from "@/components/ui/fields";
+import {
+  AlertIcon,
+  CheckIcon,
+  CheckSquareIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CpuIcon,
+  GripIcon,
+  LinkIcon,
+  MoveIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SlidersIcon,
+  SquareIcon,
+} from "@/components/ui/icons";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
@@ -28,18 +50,19 @@ type SortMode = "manual" | "priority" | "age";
 type SwimlaneMode = "NONE" | "EPIC" | "ASSIGNEE" | "PRIORITY";
 
 const PAGE_STEP = 25;
+const DND_MIME = "application/x-minikanban-task";
 
 const sortOptions = [
-  { id: "manual", name: "Urutan manual (tim)" },
-  { id: "priority", name: "Prioritas (P0 → P2)" },
-  { id: "age", name: "Usia tertua dulu" },
+  { id: "manual", name: "Urutan: Manual" },
+  { id: "priority", name: "Urutan: Prioritas" },
+  { id: "age", name: "Urutan: Usia" },
 ] as const;
 
 const swimlaneOptions = [
-  { id: "NONE", name: "Tanpa Swimlane" },
-  { id: "EPIC", name: "Swimlane: Per Epic (Visual)" },
-  { id: "ASSIGNEE", name: "Swimlane: Per Assignee (Visual)" },
-  { id: "PRIORITY", name: "Swimlane: Per Prioritas (Visual)" },
+  { id: "NONE", name: "Swimlane: Tanpa" },
+  { id: "EPIC", name: "Swimlane: Epic" },
+  { id: "ASSIGNEE", name: "Swimlane: Assignee" },
+  { id: "PRIORITY", name: "Swimlane: Prioritas" },
 ] as const;
 
 function parseSwimlaneMode(raw: string): SwimlaneMode {
@@ -188,7 +211,7 @@ function filterTasksByAssignee(
   filter: string,
   myUserId: string,
 ): Task[] {
-  if (filter === "ALL") {
+  if (filter === "ALL" || filter.length === 0) {
     return [...tasks];
   }
   if (filter === "MINE") {
@@ -212,7 +235,7 @@ function filterTasksBySprint(
   sprintFilter: string,
   activeSprintCode: string,
 ): Task[] {
-  if (sprintFilter === "ALL") {
+  if (sprintFilter === "ALL" || sprintFilter.length === 0) {
     return [...tasks];
   }
   if (sprintFilter === "ACTIVE") {
@@ -230,7 +253,7 @@ function filterTasksByLabel(
   tasks: readonly Task[],
   labelFilter: string,
 ): Task[] {
-  if (labelFilter === "ALL") {
+  if (labelFilter === "ALL" || labelFilter.length === 0) {
     return [...tasks];
   }
   const needle = labelFilter.trim().toLowerCase();
@@ -291,6 +314,44 @@ function writeUrlTaskParam(taskCode: string | null): void {
   window.history.replaceState(window.history.state, "", url.toString());
 }
 
+function initialsOf(raw: string): string {
+  const clean = raw.split("@")[0] ?? raw;
+  const parts = clean.split(/[\s._-]+/).filter((p) => p.length > 0);
+  if (parts.length >= 2) {
+    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase() || "?";
+}
+
+function laneDotClass(col: BoardColumn): string {
+  if (col === "READY") {
+    return "lane-dot lane-dot-ready";
+  }
+  if (col === "IN_PROGRESS") {
+    return "lane-dot lane-dot-progress";
+  }
+  if (col === "BLOCKED") {
+    return "lane-dot lane-dot-blocked";
+  }
+  if (col === "IN_REVIEW") {
+    return "lane-dot lane-dot-review";
+  }
+  if (col === "DONE") {
+    return "lane-dot lane-dot-done";
+  }
+  return "lane-dot";
+}
+
+function priorityPillClass(priority: string): string {
+  if (priority === "P0") {
+    return "priority-pill priority-p0";
+  }
+  if (priority === "P1") {
+    return "priority-pill priority-p1";
+  }
+  return "priority-pill priority-p2";
+}
+
 function hitTestDropTarget(
   clientX: number,
   clientY: number,
@@ -338,146 +399,34 @@ function hitTestDropTarget(
   return { targetStatus: null, placement: null, slotKey: null };
 }
 
-function TaskQuickActions({
-  item,
-  canMutate,
-  pending,
-  selected,
-  onSelect,
-  onOpenDetail,
-  onOpenMove,
-  onQuickStatus,
-}: {
-  item: Task;
-  canMutate: boolean;
-  pending: boolean;
-  selected: boolean;
-  onSelect: () => void;
-  onOpenDetail: () => void;
-  onOpenMove: () => void;
-  onQuickStatus: (next: TaskStatus) => void;
-}) {
-  return (
-    <div className="row">
-      <Button variant="quiet" onClick={onOpenDetail}>
-        Detail
-      </Button>
-      {canMutate && (
-        <Button variant="quiet" disabled={pending} onClick={onOpenMove}>
-          Pindahkan
-        </Button>
-      )}
-      <Button variant="quiet" onClick={onSelect}>
-        {selected ? "Kapsul Aktif" : "Lihat Kapsul MCP"}
-      </Button>
-      {canMutate && item.status === "BACKLOG" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("READY");
-          }}
-        >
-          Siapkan READY
-        </Button>
-      )}
-      {canMutate && item.status === "READY" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("IN_PROGRESS");
-          }}
-        >
-          Mulai WIP
-        </Button>
-      )}
-      {canMutate && item.status === "IN_PROGRESS" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("IN_REVIEW");
-          }}
-        >
-          Kirim Review
-        </Button>
-      )}
-      {canMutate && item.status === "IN_REVIEW" && (
-        <Button
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("DONE");
-          }}
-        >
-          Tandai DONE
-        </Button>
-      )}
-      {canMutate && item.status === "BLOCKED" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("READY");
-          }}
-        >
-          Buka Blokir
-        </Button>
-      )}
-      {canMutate && item.status !== "CANCELLED" && item.status !== "DONE" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("CANCELLED");
-          }}
-        >
-          Batalkan
-        </Button>
-      )}
-      {canMutate && item.status === "CANCELLED" && (
-        <Button
-          variant="quiet"
-          disabled={pending}
-          onClick={() => {
-            onQuickStatus("BACKLOG");
-          }}
-        >
-          Aktifkan
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function TaskCard({
-  projectId,
+function CompactTaskCard({
   item,
   canMutate,
   canDrag,
   isDragging,
-  selected,
   bulkSelected,
   onToggleBulk,
-  onSelect,
   onOpenDetail,
   onOpenMove,
-  onQuickStatus,
-  onStartPointerDrag,
+  onNativeDragStart,
+  onNativeDragEnd,
+  onCardDragOver,
+  onCardDrop,
+  onStartTouchDrag,
 }: {
-  projectId: string;
   item: Task;
   canMutate: boolean;
   canDrag: boolean;
   isDragging: boolean;
-  selected: boolean;
   bulkSelected?: boolean;
   onToggleBulk?: () => void;
-  onSelect: () => void;
   onOpenDetail: () => void;
   onOpenMove: () => void;
-  onQuickStatus: (next: TaskStatus) => void;
-  onStartPointerDrag: (
+  onNativeDragStart: (item: Task, event: DragEvent<HTMLElement>) => void;
+  onNativeDragEnd: () => void;
+  onCardDragOver: (item: Task, event: DragEvent<HTMLElement>) => void;
+  onCardDrop: (item: Task, event: DragEvent<HTMLElement>) => void;
+  onStartTouchDrag: (
     item: Task,
     pointerId: number,
     pointerType: string,
@@ -485,62 +434,70 @@ function TaskCard({
     clientY: number,
   ) => void;
 }) {
-  const { notices } = useServices();
-  const transition = useAction(endpoints.projects.transitionTask);
-  const specChain = [
-    ...item.frCodes,
-    ...item.adrCodes,
-    ...item.erdCodes,
-    ...item.apiCodes,
-    ...item.mockupCodes,
-  ].join(" · ");
-  const agileMeta = [
-    item.epicCode,
-    item.sprintCode,
-    item.storyPoints > 0 ? `${item.storyPoints} pts` : "",
-  ]
-    .filter((v) => v.length > 0)
-    .join(" · ");
   const dodDone = item.dodChecklist.filter((c) => c.done).length;
   const dodTotal = item.dodChecklist.length;
-  const ageHours = cardAgeHours(item);
+  const visibleLabels = item.labels.slice(0, 2);
+  const extraLabels = item.labels.length - visibleLabels.length;
+  const hasFooter =
+    dodTotal > 0 ||
+    item.dependsOnCodes.length > 0 ||
+    item.status === "BLOCKED" ||
+    item.driftStatus !== "CLEAN" ||
+    item.claimedByAgent.length > 0 ||
+    visibleLabels.length > 0 ||
+    item.assigneeLabel.length > 0;
 
   const classes = [
     "kanban-card",
-    selected ? "kanban-card-selected" : "",
+    bulkSelected ? "kanban-card-selected" : "",
     item.status === "BLOCKED" ? "kanban-card-blocked" : "",
-    item.taskType === "REFACTOR" ? "kanban-card-refactor" : "",
     isDragging ? "kanban-card-dragging" : "",
   ]
     .filter((name) => name.length > 0)
     .join(" ");
 
+  const draggable = canMutate && canDrag;
+
   return (
     <article
       className={classes}
+      draggable={draggable}
       data-drop-card={item.code}
       data-drop-column={item.status}
+      onDragStart={(event) => {
+        if (!draggable) {
+          event.preventDefault();
+          return;
+        }
+        onNativeDragStart(item, event);
+      }}
+      onDragEnd={onNativeDragEnd}
+      onDragOver={(event) => {
+        onCardDragOver(item, event);
+      }}
+      onDrop={(event) => {
+        onCardDrop(item, event);
+      }}
     >
-      <div className="kanban-col-header">
-        <div className="row">
+      {/* Row 1: Grip + Code + Priority + SP + Micro Actions */}
+      <div className="card-top-row">
+        <div className="card-id-group">
           {canMutate && (
             <Button
               variant="handle"
+              size="xs"
               disabled={!canDrag}
               aria-label={`Seret ${item.code}`}
               title={
                 canDrag
-                  ? `Seret ${item.code} untuk memindahkan posisi atau status`
+                  ? `Seret kartu ${item.code} untuk memindahkan`
                   : "Kembali ke Urutan manual untuk menyeret kartu"
               }
               onPointerDown={(event) => {
-                if (!canDrag || event.button > 0) {
+                if (!canDrag || event.pointerType !== "touch") {
                   return;
                 }
-                if (event.pointerType !== "touch") {
-                  event.preventDefault();
-                }
-                onStartPointerDrag(
+                onStartTouchDrag(
                   item,
                   event.pointerId,
                   event.pointerType,
@@ -549,223 +506,155 @@ function TaskCard({
                 );
               }}
             >
-              <span aria-hidden="true">⋮⋮</span>
+              <GripIcon size={12} />
             </Button>
           )}
-          <span className="mono">{`${item.code} · ${item.taskType}`}</span>
+          <span className="card-code">{item.code}</span>
+          <span className={priorityPillClass(item.priority)}>
+            {item.priority}
+          </span>
+          {item.taskType !== "FEATURE" && (
+            <span className="type-pill">{item.taskType}</span>
+          )}
         </div>
-        <div className="row">
+
+        <div className="card-actions-micro">
+          {item.storyPoints > 0 && (
+            <span
+              className="sp-pill"
+              title={`${item.storyPoints} Story Points`}
+            >
+              {`${item.storyPoints} SP`}
+            </span>
+          )}
+          {canMutate && (
+            <Button
+              variant="icon"
+              size="xs"
+              aria-label={`Pindahkan ${item.code}`}
+              title={`Pindahkan ${item.code}`}
+              onClick={onOpenMove}
+            >
+              <MoveIcon size={12} />
+            </Button>
+          )}
           {canMutate && onToggleBulk !== undefined && (
             <Button
-              variant={bulkSelected ? "primary" : "quiet"}
+              variant="icon"
+              size="xs"
+              active={bulkSelected}
               aria-pressed={bulkSelected}
               aria-label={`Pilih ${item.code} untuk edit massal`}
+              title="Pilih untuk edit massal"
               onClick={onToggleBulk}
             >
-              {bulkSelected ? "✓" : "Pilih"}
+              {bulkSelected ? (
+                <CheckSquareIcon size={12} />
+              ) : (
+                <SquareIcon size={12} />
+              )}
             </Button>
           )}
-          <span className="mono">{item.priority}</span>
         </div>
       </div>
-      <h2>{item.title}</h2>
-      {agileMeta.length > 0 && (
-        <span className="assignee-chip">{agileMeta}</span>
-      )}
-      {item.labels.length > 0 && (
-        <div className="row" aria-label="Label tiket">
-          {item.labels.map((lbl) => (
-            <span key={lbl} className="assignee-chip">
-              {lbl}
-            </span>
-          ))}
-        </div>
-      )}
-      <div className="row">
-        {item.assigneeLabel.length > 0 && (
-          <span className="assignee-chip">{`PIC: ${item.assigneeLabel}`}</span>
-        )}
-        {item.reviewerLabel.length > 0 && (
-          <span className="assignee-chip">{`Review: ${item.reviewerLabel}`}</span>
-        )}
-        {(item.status === "IN_PROGRESS" ||
-          item.status === "BLOCKED" ||
-          item.status === "IN_REVIEW") &&
-          ageHours >= 1 && (
-            <span className="assignee-chip">{`Usia: ${formatAgeHours(ageHours)}`}</span>
-          )}
-      </div>
-      {item.dependsOnCodes.length > 0 && (
-        <p className="mono">{`DEPENDS: ${item.dependsOnCodes.join(", ")}`}</p>
-      )}
-      {dodTotal > 0 && (
-        <div className="stack">
-          <span className="mono">{`DoD: ${dodDone}/${dodTotal}`}</span>
-          {canMutate && (
-            <ul className="dod-list">
-              {item.dodChecklist.map((entry) => (
-                <li key={entry.id} className="dod-item">
-                  <Button
-                    variant={entry.done ? "primary" : "quiet"}
-                    disabled={transition.isPending}
-                    onClick={() => {
-                      const nextDod = item.dodChecklist.map((c) =>
-                        c.id === entry.id ? { ...c, done: !c.done } : c,
-                      );
-                      transition.mutate(
-                        {
-                          params: { id: projectId, taskId: item.code },
-                          body: {
-                            status: parseTaskStatus(item.status),
-                            expectedVersion: item.version,
-                            dodChecklist: nextDod,
-                          },
-                        },
-                        {
-                          onError: (err) => {
-                            notices.danger(describeError(err));
-                          },
-                        },
-                      );
-                    }}
-                  >
-                    {`${entry.done ? "[x]" : "[ ]"} ${entry.label}`}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {specChain.length > 0 && <p className="spec-strip">{specChain}</p>}
-      {item.claimedByAgent.length > 0 && (
-        <p className="mono">{`LEASE AKTIF: ${item.claimedByAgent}`}</p>
-      )}
-      {item.blockedReason.length > 0 && (
-        <p className="field-error">{item.blockedReason}</p>
-      )}
-      {item.driftStatus !== "CLEAN" && (
-        <p className="mono">{`DRIFT: ${item.driftStatus}`}</p>
-      )}
-      <TaskQuickActions
-        item={item}
-        canMutate={canMutate}
-        pending={transition.isPending}
-        selected={selected}
-        onSelect={onSelect}
-        onOpenDetail={onOpenDetail}
-        onOpenMove={onOpenMove}
-        onQuickStatus={onQuickStatus}
-      />
-    </article>
-  );
-}
 
-function CapsuleInspector({
-  projectId,
-  taskCode,
-}: {
-  projectId: string;
-  taskCode: string;
-}) {
-  const { api } = useServices();
-  const query = useQuery(
-    queryFor(api, endpoints.projects.capsule, {
-      params: { id: projectId, taskId: taskCode },
-    }),
-  );
+      {/* Row 2: Crisp 2-line clamped Title — semantic deep-link so grabbing title drags the whole card */}
+      <a
+        href={`?task=${encodeURIComponent(item.code)}`}
+        draggable={false}
+        className="button-card-title"
+        title={item.title}
+        aria-label={`Detail ${item.code}: ${item.title}`}
+        onClick={(event) => {
+          if (
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          event.preventDefault();
+          onOpenDetail();
+        }}
+      >
+        {item.title}
+      </a>
 
-  return (
-    <aside className="panel stack" aria-label="Compiled MCP Capsule">
-      <QueryView query={query} loading="Mengompilasi kapsul konteks MCP...">
-        {({ data }) => (
-          <div className="stack">
-            <div className="kanban-col-header">
-              <span className="mono">{`${data.task.code} · v${data.task.version}`}</span>
-              <span className="mono">{`${data.payloadBytes} B / 32768 B`}</span>
-            </div>
-            <h2>{data.task.title}</h2>
-            <p className="quiet">
-              Kapsul ini dikirim ke AI agent saat memanggil{" "}
-              <span className="mono">claim_and_get_task_capsule</span>. ADR
-              usang otomatis disaring keluar.
-            </p>
-            <dl className="facts">
-              <div>
-                <dt>ADR Aktif yang Wajib Dipatuhi (ACCEPTED)</dt>
-                <dd className="mono">
-                  {data.activeAdrs.length === 0
-                    ? "Belum ada ADR tertaut"
-                    : data.activeAdrs
-                        .map((item) => `${item.code}: ${item.title}`)
-                        .join(" | ")}
-                </dd>
-              </div>
-              <div>
-                <dt>ADR Usang yang Disaring Keluar (SUPERSEDED)</dt>
-                <dd className="mono">
-                  {data.excludedSupersededAdrs.length === 0
-                    ? "Tidak ada"
-                    : data.excludedSupersededAdrs.join(", ")}
-                </dd>
-              </div>
-              <div>
-                <dt>Mockup FigCraft Lokal</dt>
-                <dd className="mono">
-                  {data.mockups.length === 0
-                    ? "Tidak ada mockup tertaut"
-                    : data.mockups
-                        .map(
-                          (mk) =>
-                            `${mk.code} (${mk.figcraftUri.length > 0 ? mk.figcraftUri : mk.figcraftPath})`,
-                        )
-                        .join(" | ")}
-                </dd>
-              </div>
-              <div>
-                <dt>Entitas ERD Tertaut</dt>
-                <dd className="mono">
-                  {data.erdEntities.length === 0
-                    ? "Tidak ada ERD tertaut"
-                    : data.erdEntities
-                        .map((ent) => `${ent.code} (${ent.tableName})`)
-                        .join(" | ")}
-                </dd>
-              </div>
-              <div>
-                <dt>Kontrak API Tertaut</dt>
-                <dd className="mono">
-                  {data.apiContracts.length === 0
-                    ? "Tidak ada kontrak API tertaut"
-                    : data.apiContracts
-                        .map(
-                          (apiItem) =>
-                            `${apiItem.code}: ${apiItem.method} ${apiItem.path}`,
-                        )
-                        .join(" | ")}
-                </dd>
-              </div>
-              {data.blockedByDependencies.length > 0 && (
-                <div>
-                  <dt>Terblokir Dependensi</dt>
-                  <dd className="field-error">
-                    {data.blockedByDependencies.join(", ")}
-                  </dd>
-                </div>
-              )}
-              <div>
-                <dt>File Kode Terdampak / Receipt</dt>
-                <dd className="mono">
-                  {data.task.touchedFiles.length === 0
-                    ? "Belum ada receipt file"
-                    : data.task.touchedFiles.join(", ")}
-                </dd>
-              </div>
-            </dl>
+      {/* Row 3: Micro Icon Meta Footer */}
+      {hasFooter && (
+        <div className="card-footer-row">
+          <div className="card-meta-icons">
+            {dodTotal > 0 && (
+              <span
+                className={
+                  dodDone === dodTotal
+                    ? "micro-stat micro-stat-ok"
+                    : "micro-stat"
+                }
+                title={`Definition of Done: ${dodDone}/${dodTotal}`}
+              >
+                <CheckIcon size={12} />
+                {`${dodDone}/${dodTotal}`}
+              </span>
+            )}
+            {item.dependsOnCodes.length > 0 && (
+              <span
+                className="micro-stat"
+                title={`Depends on: ${item.dependsOnCodes.join(", ")}`}
+              >
+                <LinkIcon size={12} />
+                {item.dependsOnCodes.length}
+              </span>
+            )}
+            {item.status === "BLOCKED" && (
+              <span
+                className="micro-stat micro-stat-danger"
+                title={item.blockedReason || "Kartu terblokir"}
+              >
+                <AlertIcon size={12} />
+                Blokir
+              </span>
+            )}
+            {item.status !== "BLOCKED" && item.driftStatus !== "CLEAN" && (
+              <span
+                className="micro-stat micro-stat-warn"
+                title={`Drift: ${item.driftStatus}`}
+              >
+                <AlertIcon size={12} />
+                Drift
+              </span>
+            )}
+            {item.claimedByAgent.length > 0 && (
+              <span
+                className="micro-stat micro-stat-ok"
+                title={`Lease AI Agent: ${item.claimedByAgent}`}
+              >
+                <CpuIcon size={12} />
+              </span>
+            )}
+            {visibleLabels.map((lbl) => (
+              <span key={lbl} className="micro-tag" title={lbl}>
+                {lbl}
+              </span>
+            ))}
+            {extraLabels > 0 && (
+              <span
+                className="micro-tag"
+                title={item.labels.slice(2).join(", ")}
+              >
+                {`+${extraLabels}`}
+              </span>
+            )}
           </div>
-        )}
-      </QueryView>
-    </aside>
+          {item.assigneeLabel.length > 0 && (
+            <span className="card-avatar" title={`PIC: ${item.assigneeLabel}`}>
+              {initialsOf(item.assigneeLabel)}
+            </span>
+          )}
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -802,21 +691,23 @@ export function KanbanBoardPanel({
   const [announcement, setAnnouncement] = useState<string>("");
   const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
 
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const tasksRef = useRef<readonly Task[]>(workbench.tasks);
   const orderVersionRef = useRef<number>(workbench.project.orderVersion);
   const pendingDragCleanupRef = useRef<(() => void) | null>(null);
+  const panStateRef = useRef<{
+    startX: number;
+    startScrollLeft: number;
+  } | null>(null);
 
   useEffect(() => {
     tasksRef.current = workbench.tasks;
     orderVersionRef.current = workbench.project.orderVersion;
   }, [workbench.tasks, workbench.project.orderVersion]);
-
-  const firstCode = workbench.tasks[0]?.code ?? null;
-  const [selectedTask, setSelectedTask] = useState<string | null>(firstCode);
-  const activeTaskCode = selectedTask ?? firstCode;
 
   const detailTask =
     detailTaskCode === null
@@ -850,6 +741,34 @@ export function KanbanBoardPanel({
       ...workbench.project.customLabels,
       ...workbench.tasks.flatMap((item) => item.labels),
     ].join(", "),
+  );
+
+  const sprintSelectOptions = useMemo(() => {
+    const opts: { id: string; name: string }[] = [];
+    if (activeSprintCode.length > 0) {
+      opts.push({ id: "ACTIVE", name: `Sprint Aktif (${activeSprintCode})` });
+    }
+    opts.push({ id: "BACKLOG_POOL", name: "Product Backlog" });
+    for (const sp of workbench.sprints) {
+      opts.push({ id: sp.code, name: `${sp.code} · ${sp.name}` });
+    }
+    return opts;
+  }, [activeSprintCode, workbench.sprints]);
+
+  const assigneeSelectOptions = useMemo(() => {
+    const opts: { id: string; name: string }[] = [
+      { id: "MINE", name: "Tugas Saya" },
+      { id: "UNASSIGNED", name: "Belum Di-assign" },
+    ];
+    for (const member of workbench.members) {
+      opts.push({ id: member.userId, name: member.email });
+    }
+    return opts;
+  }, [workbench.members]);
+
+  const labelSelectOptions = useMemo(
+    () => availableLabels.map((lbl) => ({ id: lbl, name: lbl })),
+    [availableLabels],
   );
 
   const filteredTasks = useMemo(() => {
@@ -890,12 +809,16 @@ export function KanbanBoardPanel({
       item.status === "IN_REVIEW",
   ).length;
 
+  const activeDropdownFilterCount = [
+    sprintFilter !== "ALL" && sprintFilter.length > 0,
+    assigneeFilter !== "ALL" && assigneeFilter.length > 0,
+    labelFilter !== "ALL" && labelFilter.length > 0,
+    sortMode !== "manual",
+    swimlaneMode !== "NONE",
+  ].filter(Boolean).length;
+
   const hasFilters =
-    searchQuery.trim().length > 0 ||
-    sprintFilter !== "ALL" ||
-    assigneeFilter !== "ALL" ||
-    labelFilter !== "ALL" ||
-    sortMode !== "manual";
+    searchQuery.trim().length > 0 || activeDropdownFilterCount > 0;
 
   useEffect(() => {
     onDragActiveChange?.(dragSession !== null);
@@ -925,11 +848,46 @@ export function KanbanBoardPanel({
     writeUrlTaskParam(null);
   }
 
+  function resetAllFilters(): void {
+    setSearchQuery("");
+    setSprintFilter("ALL");
+    setAssigneeFilter("ALL");
+    setLabelFilter("ALL");
+    setSortMode("manual");
+    setSwimlaneMode("NONE");
+  }
+
+  function nudgeBoard(deltaX: number): void {
+    boardScrollRef.current?.scrollBy({ left: deltaX, behavior: "smooth" });
+  }
+
+  function autoScrollEdge(clientX: number): void {
+    const scroller = boardScrollRef.current;
+    if (scroller === null) {
+      return;
+    }
+    const rect = scroller.getBoundingClientRect();
+    const edge = 72;
+    if (clientX < rect.left + edge) {
+      scroller.scrollLeft -= 16;
+    } else if (clientX > rect.right - edge) {
+      scroller.scrollLeft += 16;
+    }
+  }
+
   function commitMove(
     task: Task,
     targetStatus: TaskStatus,
     placement?: TaskPlacement,
   ): void {
+    if (
+      task.status === targetStatus &&
+      placement?.mode === "last" &&
+      tasksRef.current.filter((t) => t.status === targetStatus).at(-1)?.code ===
+        task.code
+    ) {
+      return;
+    }
     if (needsGuardDialogForMove(task, targetStatus)) {
       setMoveDialog({
         taskCode: task.code,
@@ -953,7 +911,6 @@ export function KanbanBoardPanel({
       {
         onSuccess: (reply) => {
           const msg = `${task.code} dipindahkan ke ${targetStatus}.`;
-          notices.success(msg);
           announce(msg);
           if (
             targetStatus !== "CANCELLED" &&
@@ -969,6 +926,7 @@ export function KanbanBoardPanel({
               summary: msg,
             });
           } else {
+            notices.success(msg);
             setUndoEntry(null);
           }
         },
@@ -1015,82 +973,244 @@ export function KanbanBoardPanel({
     );
   }
 
-  function startPointerDrag(
+  function clearDrag(): void {
+    dragSessionRef.current = null;
+    setDragSession(null);
+  }
+
+  function readDraggedTaskCode(event: DragEvent<HTMLElement>): string {
+    if (dragSessionRef.current !== null) {
+      return dragSessionRef.current.taskCode;
+    }
+    const custom = event.dataTransfer.getData(DND_MIME).trim().toUpperCase();
+    if (custom.length > 0) {
+      return custom;
+    }
+    return event.dataTransfer.getData("text/plain").trim().toUpperCase();
+  }
+
+  function updateDragTarget(
+    draggedCode: string,
+    targetStatus: BoardColumn,
+    placement: TaskPlacement,
+    slotKey: string,
+  ): void {
+    const prev = dragSessionRef.current;
+    if (prev !== null && prev.slotKey === slotKey) {
+      return;
+    }
+    const sourceTask = tasksRef.current.find((t) => t.code === draggedCode);
+    const next: DragSession = {
+      taskCode: draggedCode,
+      sourceStatus:
+        prev?.sourceStatus ?? parseTaskStatus(sourceTask?.status ?? "BACKLOG"),
+      targetStatus,
+      placement,
+      slotKey,
+    };
+    dragSessionRef.current = next;
+    setDragSession(next);
+  }
+
+  function handleNativeDragStart(
+    item: Task,
+    event: DragEvent<HTMLElement>,
+  ): void {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(DND_MIME, item.code);
+    event.dataTransfer.setData("text/plain", item.code);
+    const next: DragSession = {
+      taskCode: item.code,
+      sourceStatus: parseTaskStatus(item.status),
+      targetStatus: null,
+      placement: null,
+      slotKey: null,
+    };
+    dragSessionRef.current = next;
+    // Defer visual dimming to next frame so Chromium captures an opaque drag ghost.
+    window.requestAnimationFrame(() => {
+      if (dragSessionRef.current?.taskCode === item.code) {
+        setDragSession(next);
+      }
+    });
+  }
+
+  function handleCardDragOver(
+    anchorItem: Task,
+    event: DragEvent<HTMLElement>,
+  ): void {
+    const col = parseBoardColumn(anchorItem.status);
+    if (col === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "move";
+    autoScrollEdge(event.clientX);
+    const draggedCode = readDraggedTaskCode(event);
+    if (draggedCode.length === 0 || draggedCode === anchorItem.code) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mode =
+      event.clientY < rect.top + rect.height / 2
+        ? ("before" as const)
+        : ("after" as const);
+    updateDragTarget(
+      draggedCode,
+      col,
+      { mode, anchorCode: anchorItem.code },
+      `${col}:${mode}:${anchorItem.code}`,
+    );
+  }
+
+  function handleCardDrop(
+    anchorItem: Task,
+    event: DragEvent<HTMLElement>,
+  ): void {
+    const col = parseBoardColumn(anchorItem.status);
+    if (col === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedCode = readDraggedTaskCode(event);
+    clearDrag();
+    if (draggedCode.length === 0 || draggedCode === anchorItem.code) {
+      return;
+    }
+    const draggedTask = tasksRef.current.find((t) => t.code === draggedCode);
+    if (draggedTask === undefined) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mode =
+      event.clientY < rect.top + rect.height / 2
+        ? ("before" as const)
+        : ("after" as const);
+    commitMove(draggedTask, col, { mode, anchorCode: anchorItem.code });
+  }
+
+  function handleColumnDragOver(
+    col: BoardColumn,
+    event: DragEvent<HTMLElement>,
+  ): void {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    autoScrollEdge(event.clientX);
+    const draggedCode = readDraggedTaskCode(event);
+    if (draggedCode.length === 0) {
+      return;
+    }
+    updateDragTarget(draggedCode, col, { mode: "last" }, `${col}:last`);
+  }
+
+  function handleColumnDrop(
+    col: BoardColumn,
+    event: DragEvent<HTMLElement>,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedCode = readDraggedTaskCode(event);
+    clearDrag();
+    if (draggedCode.length === 0) {
+      return;
+    }
+    const draggedTask = tasksRef.current.find((t) => t.code === draggedCode);
+    if (draggedTask === undefined) {
+      return;
+    }
+    commitMove(draggedTask, col, { mode: "last" });
+  }
+
+  function handleBoardWheel(event: WheelEvent<HTMLDivElement>): void {
+    if (!event.shiftKey || boardScrollRef.current === null) {
+      return;
+    }
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      boardScrollRef.current.scrollLeft += event.deltaY;
+    }
+  }
+
+  function handleBoardMouseDown(event: MouseEvent<HTMLDivElement>): void {
+    if (event.button !== 0 || boardScrollRef.current === null) {
+      return;
+    }
+    if (!(event.target instanceof HTMLElement)) {
+      return;
+    }
+    if (
+      event.target.closest(
+        ".kanban-card, button, input, select, textarea, a, summary",
+      ) !== null
+    ) {
+      return;
+    }
+    const scroller = boardScrollRef.current;
+    panStateRef.current = {
+      startX: event.clientX,
+      startScrollLeft: scroller.scrollLeft,
+    };
+    setIsPanning(true);
+
+    const onMouseMove = (moveEvent: globalThis.MouseEvent): void => {
+      if (panStateRef.current === null || boardScrollRef.current === null) {
+        return;
+      }
+      const dx = moveEvent.clientX - panStateRef.current.startX;
+      boardScrollRef.current.scrollLeft =
+        panStateRef.current.startScrollLeft - dx;
+    };
+    const onMouseUp = (): void => {
+      panStateRef.current = null;
+      setIsPanning(false);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }
+
+  function startTouchDrag(
     item: Task,
     pointerId: number,
     pointerType: string,
     startX: number,
     startY: number,
   ): void {
-    if (!canMutate || sortMode !== "manual") {
+    if (!canMutate || sortMode !== "manual" || pointerType !== "touch") {
       return;
     }
     pendingDragCleanupRef.current?.();
-
-    const isTouch = pointerType === "touch";
     let active = false;
     let pointerX = startX;
     let pointerY = startY;
-    let rafId: number | null = null;
-    let holdTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const activate = (): void => {
-      if (active) {
-        return;
-      }
+    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       active = true;
-      const initialHit = hitTestDropTarget(pointerX, pointerY, item.code);
+      const hit = hitTestDropTarget(pointerX, pointerY, item.code);
       const next: DragSession = {
         taskCode: item.code,
         sourceStatus: parseTaskStatus(item.status),
-        targetStatus: initialHit.targetStatus,
-        placement: initialHit.placement,
-        slotKey: initialHit.slotKey,
+        targetStatus: hit.targetStatus,
+        placement: hit.placement,
+        slotKey: hit.slotKey,
       };
       dragSessionRef.current = next;
       setDragSession(next);
-      startAutoScroll();
-    };
-
-    const startAutoScroll = (): void => {
-      const tick = (): void => {
-        if (!active) {
-          return;
-        }
-        const scroller = boardScrollRef.current;
-        if (scroller !== null) {
-          const rect = scroller.getBoundingClientRect();
-          const edge = 64;
-          if (pointerX < rect.left + edge) {
-            scroller.scrollLeft -= 10;
-          } else if (pointerX > rect.right - edge) {
-            scroller.scrollLeft += 10;
-          }
-        }
-        rafId = window.requestAnimationFrame(tick);
-      };
-      rafId = window.requestAnimationFrame(tick);
-    };
+    }, 250);
 
     const stopAll = (cancelOnly: boolean): void => {
       if (holdTimer !== null) {
         clearTimeout(holdTimer);
         holdTimer = null;
       }
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKeyDown);
       pendingDragCleanupRef.current = null;
 
       const snapshot = dragSessionRef.current;
-      dragSessionRef.current = null;
-      setDragSession(null);
-
+      clearDrag();
       if (
         !cancelOnly &&
         active &&
@@ -1107,8 +1227,6 @@ export function KanbanBoardPanel({
             snapshot.placement ?? undefined,
           );
         }
-      } else if (cancelOnly && active) {
-        announce(`Seret ${item.code} dibatalkan.`);
       }
     };
 
@@ -1118,16 +1236,9 @@ export function KanbanBoardPanel({
       }
       pointerX = ev.clientX;
       pointerY = ev.clientY;
-      const dist = Math.hypot(pointerX - startX, pointerY - startY);
       if (!active) {
-        if (isTouch) {
-          if (dist > 10) {
-            stopAll(true);
-          }
-          return;
-        }
-        if (dist >= 6) {
-          activate();
+        if (Math.hypot(pointerX - startX, pointerY - startY) > 10) {
+          stopAll(true);
         }
         return;
       }
@@ -1146,43 +1257,26 @@ export function KanbanBoardPanel({
     };
 
     const onUp = (ev: PointerEvent): void => {
-      if (ev.pointerId !== pointerId) {
-        return;
+      if (ev.pointerId === pointerId) {
+        stopAll(false);
       }
-      stopAll(false);
     };
-
     const onCancel = (ev: PointerEvent): void => {
-      if (ev.pointerId !== pointerId) {
-        return;
-      }
-      stopAll(true);
-    };
-
-    const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
+      if (ev.pointerId === pointerId) {
         stopAll(true);
       }
     };
 
-    if (isTouch) {
-      holdTimer = setTimeout(() => {
-        activate();
-      }, 300);
-    }
-
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKeyDown);
     pendingDragCleanupRef.current = () => {
       stopAll(true);
     };
   }
 
   return (
-    <section className="stack" aria-label="Papan Kanban">
+    <section className="kanban-workspace" aria-label="Papan Kanban">
       <div
         role="status"
         aria-live="polite"
@@ -1192,72 +1286,182 @@ export function KanbanBoardPanel({
         {announcement}
       </div>
 
-      <div className="page-header">
-        <p className="quiet">
-          {`Peran: ${workbench.viewerRole} · Aktif: ${activeWipCount}/${workbench.project.wipLimit} · Dalam alur: ${inFlowWipCount} · Review tertua: ${formatAgeHours(workbench.metrics.oldestReviewAgeHrs)} · Urutan r${workbench.project.orderVersion}`}
-        </p>
-        {canMutate && (
-          <Button
-            onClick={() => {
-              setCreating(true);
-            }}
-          >
-            Buat Tiket
-          </Button>
-        )}
-      </div>
-
+      {/* Single-Row Compact Filter & Action Toolbar */}
       <div
-        className="kanban-toolbar"
+        className="kanban-control-bar"
         role="region"
         aria-label="Cari dan Urutkan Papan"
       >
-        <TextField
-          label="Cari kode atau judul"
-          value={searchQuery}
-          placeholder="Cari TASK-12, judul, PIC, atau label..."
-          onValueChange={setSearchQuery}
-        />
-        <SelectField
-          label="Urutan kartu"
-          placeholder="Pilih urutan"
-          value={sortMode}
-          options={sortOptions}
-          onValueChange={(next) => {
-            setSortMode(parseSortMode(next));
-          }}
-        />
-        <SelectField
-          label="Swimlane (Visual)"
-          placeholder="Tanpa swimlane"
-          value={swimlaneMode}
-          options={swimlaneOptions}
-          onValueChange={(next) => {
-            setSwimlaneMode(parseSwimlaneMode(next));
-          }}
-        />
-        {hasFilters && (
+        <div className="kanban-toolbar-primary">
+          <div className="kanban-search-wrap">
+            <TextField
+              compact
+              label="Cari kode atau judul"
+              value={searchQuery}
+              placeholder="Cari kode, judul, PIC, label..."
+              onValueChange={setSearchQuery}
+            />
+          </div>
+
           <Button
             variant="quiet"
+            size="sm"
+            active={mobileFiltersOpen || activeDropdownFilterCount > 0}
+            className="kanban-mobile-filter-toggle"
+            aria-expanded={mobileFiltersOpen}
             onClick={() => {
-              setSearchQuery("");
-              setSprintFilter("ALL");
-              setAssigneeFilter("ALL");
-              setLabelFilter("ALL");
-              setSortMode("manual");
-              setSwimlaneMode("NONE");
+              setMobileFiltersOpen((prev) => !prev);
             }}
           >
-            Reset Filter
+            <SlidersIcon size={13} />
+            <span>
+              {activeDropdownFilterCount > 0
+                ? `Filter (${activeDropdownFilterCount})`
+                : "Filter"}
+            </span>
           </Button>
-        )}
+        </div>
+
+        <div
+          className={
+            mobileFiltersOpen
+              ? "kanban-filters-group is-open"
+              : "kanban-filters-group"
+          }
+        >
+          {workbench.sprints.length > 0 && (
+            <div className="kanban-filter-select">
+              <SelectField
+                compact
+                label="Filter Sprint"
+                placeholder="Semua Sprint"
+                value={sprintFilter === "ALL" ? "" : sprintFilter}
+                options={sprintSelectOptions}
+                onValueChange={(next) => {
+                  setSprintFilter(next.length === 0 ? "ALL" : next);
+                }}
+              />
+            </div>
+          )}
+
+          {workbench.tasks.length > 0 && (
+            <div className="kanban-filter-select">
+              <SelectField
+                compact
+                label="Filter Assignee"
+                placeholder="Semua PIC"
+                value={assigneeFilter === "ALL" ? "" : assigneeFilter}
+                options={assigneeSelectOptions}
+                onValueChange={(next) => {
+                  setAssigneeFilter(next.length === 0 ? "ALL" : next);
+                }}
+              />
+            </div>
+          )}
+
+          {availableLabels.length > 0 && (
+            <div className="kanban-filter-select">
+              <SelectField
+                compact
+                label="Filter Label"
+                placeholder="Semua Label"
+                value={labelFilter === "ALL" ? "" : labelFilter}
+                options={labelSelectOptions}
+                onValueChange={(next) => {
+                  setLabelFilter(next.length === 0 ? "ALL" : next);
+                }}
+              />
+            </div>
+          )}
+
+          <div className="kanban-filter-select">
+            <SelectField
+              compact
+              label="Swimlane (Visual)"
+              placeholder="Swimlane: Tanpa"
+              value={swimlaneMode}
+              options={swimlaneOptions}
+              onValueChange={(next) => {
+                setSwimlaneMode(parseSwimlaneMode(next));
+              }}
+            />
+          </div>
+
+          <div className="kanban-filter-select">
+            <SelectField
+              compact
+              label="Urutan kartu"
+              placeholder="Urutan: Manual"
+              value={sortMode}
+              options={sortOptions}
+              onValueChange={(next) => {
+                setSortMode(parseSortMode(next));
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="kanban-actions-group">
+          {hasFilters && (
+            <Button variant="quiet" size="sm" onClick={resetAllFilters}>
+              <RotateCcwIcon size={13} />
+              Reset Filter
+            </Button>
+          )}
+          <div className="kanban-pan-controls" aria-label="Geser papan">
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Geser papan ke kiri"
+              title="Geser papan ke kiri"
+              onClick={() => {
+                nudgeBoard(-300);
+              }}
+            >
+              <ChevronLeftIcon size={15} />
+            </Button>
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Geser papan ke kanan"
+              title="Geser papan ke kanan"
+              onClick={() => {
+                nudgeBoard(300);
+              }}
+            >
+              <ChevronRightIcon size={15} />
+            </Button>
+          </div>
+          {canMutate && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setCreating(true);
+              }}
+            >
+              <PlusIcon size={14} />
+              Buat Tiket
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Slim Metrics & Drag Hint Strip */}
+      <div className="kanban-meta-strip">
+        <span className="mono">
+          {`${workbench.viewerRole} · WIP ${activeWipCount}/${workbench.project.wipLimit} · Alur ${inFlowWipCount} · Review tertua ${formatAgeHours(workbench.metrics.oldestReviewAgeHrs)} · r${workbench.project.orderVersion}`}
+        </span>
+        <span>
+          Seret kartu antar kolom atau klik judul untuk detail &amp; kapsul MCP
+        </span>
       </div>
 
       {canMutate && selectedBulkTasks.length > 0 && (
         <div className="bulk-bar" role="region" aria-label="Bilah Edit Massal">
-          <span className="mono">{`${selectedBulkTasks.length} kartu dipilih untuk edit massal`}</span>
-          <div className="row">
+          <span className="mono">{`${selectedBulkTasks.length} kartu dipilih`}</span>
+          <div className="row-tight">
             <Button
+              size="sm"
               onClick={() => {
                 setBulkOpen(true);
               }}
@@ -1266,6 +1470,7 @@ export function KanbanBoardPanel({
             </Button>
             <Button
               variant="quiet"
+              size="sm"
               onClick={() => {
                 setBulkCodes([]);
               }}
@@ -1288,12 +1493,12 @@ export function KanbanBoardPanel({
       {sortMode !== "manual" && (
         <div className="banner-warn" role="status">
           <p>
-            Pengurutan otomatis aktif. Seret untuk mengubah urutan manual
-            dinonaktifkan sementara (pindah status lewat tombol Pindahkan tetap
-            tersedia).
+            Pengurutan otomatis aktif. Seret kartu dinonaktifkan sementara
+            (tombol Pindahkan tetap tersedia).
           </p>
           <Button
             variant="quiet"
+            size="sm"
             onClick={() => {
               setSortMode("manual");
             }}
@@ -1306,8 +1511,8 @@ export function KanbanBoardPanel({
       {pendingSseUpdate && dragSession !== null && (
         <div className="banner-warn" role="status">
           <p>
-            Pembaruan papan dari pengguna/agen lain diterima dan akan
-            disinkronkan setelah selesai menyeret.
+            Pembaruan papan diterima dan akan disinkronkan setelah selesai
+            menyeret.
           </p>
         </div>
       )}
@@ -1315,16 +1520,18 @@ export function KanbanBoardPanel({
       {undoEntry !== null && (
         <div className="notice" role="status">
           <p>{undoEntry.summary}</p>
-          <div className="row">
+          <div className="row-tight">
             <Button
               variant="quiet"
+              size="sm"
               disabled={transition.isPending}
               onClick={handleUndo}
             >
               Urungkan
             </Button>
             <Button
-              variant="quiet"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setUndoEntry(null);
               }}
@@ -1335,228 +1542,151 @@ export function KanbanBoardPanel({
         </div>
       )}
 
-      {workbench.sprints.length > 0 && (
-        <div className="row" role="region" aria-label="Filter Sprint">
-          <Button
-            variant={sprintFilter === "ALL" ? "primary" : "quiet"}
-            onClick={() => {
-              setSprintFilter("ALL");
-            }}
-          >
-            Semua Sprint
-          </Button>
-          {activeSprintCode.length > 0 && (
-            <Button
-              variant={sprintFilter === "ACTIVE" ? "primary" : "quiet"}
-              onClick={() => {
-                setSprintFilter("ACTIVE");
-              }}
-            >
-              {`Sprint Aktif (${activeSprintCode})`}
-            </Button>
-          )}
-          <Button
-            variant={sprintFilter === "BACKLOG_POOL" ? "primary" : "quiet"}
-            onClick={() => {
-              setSprintFilter("BACKLOG_POOL");
-            }}
-          >
-            Product Backlog
-          </Button>
-          {workbench.sprints.map((sp) => (
-            <Button
-              key={sp.id}
-              variant={sprintFilter === sp.code ? "primary" : "quiet"}
-              onClick={() => {
-                setSprintFilter(sp.code);
-              }}
-            >
-              {sp.code}
-            </Button>
-          ))}
-        </div>
-      )}
-
-      {workbench.tasks.length > 0 && (
-        <div className="row" role="region" aria-label="Filter Assignee">
-          <Button
-            variant={assigneeFilter === "ALL" ? "primary" : "quiet"}
-            onClick={() => {
-              setAssigneeFilter("ALL");
-            }}
-          >
-            Semua
-          </Button>
-          <Button
-            variant={assigneeFilter === "MINE" ? "primary" : "quiet"}
-            onClick={() => {
-              setAssigneeFilter("MINE");
-            }}
-          >
-            Tugas Saya
-          </Button>
-          <Button
-            variant={assigneeFilter === "UNASSIGNED" ? "primary" : "quiet"}
-            onClick={() => {
-              setAssigneeFilter("UNASSIGNED");
-            }}
-          >
-            Belum Di-assign
-          </Button>
-          {workbench.members.map((member) => (
-            <Button
-              key={member.userId}
-              variant={assigneeFilter === member.userId ? "primary" : "quiet"}
-              onClick={() => {
-                setAssigneeFilter(member.userId);
-              }}
-            >
-              {member.email}
-            </Button>
-          ))}
-        </div>
-      )}
-
-      {availableLabels.length > 0 && (
-        <div className="row" role="region" aria-label="Filter Label">
-          <Button
-            variant={labelFilter === "ALL" ? "primary" : "quiet"}
-            onClick={() => {
-              setLabelFilter("ALL");
-            }}
-          >
-            Semua Label
-          </Button>
-          {availableLabels.map((lbl) => (
-            <Button
-              key={lbl}
-              variant={labelFilter === lbl ? "primary" : "quiet"}
-              onClick={() => {
-                setLabelFilter(lbl);
-              }}
-            >
-              {lbl}
-            </Button>
-          ))}
-        </div>
-      )}
-
       {workbench.tasks.length === 0 ? (
-        <div className="panel state">
-          <h2>Belum ada tiket di papan ini</h2>
-          <p className="quiet">
-            Buat tiket pertama atau setujui ADR pengganti untuk menerbitkan
-            tiket REFACTOR otomatis.
-          </p>
-          {canMutate && (
-            <Button
-              onClick={() => {
-                setCreating(true);
-              }}
-            >
-              Buat Tiket Pertama
-            </Button>
-          )}
+        <div className="page-container">
+          <div className="panel state">
+            <h2>Belum ada tiket di papan ini</h2>
+            <p className="quiet">
+              Buat tiket pertama atau setujui ADR pengganti untuk menerbitkan
+              tiket REFACTOR otomatis.
+            </p>
+            {canMutate && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCreating(true);
+                }}
+              >
+                <PlusIcon size={14} />
+                Buat Tiket Pertama
+              </Button>
+            )}
+          </div>
         </div>
       ) : filteredTasks.length === 0 ? (
-        <div className="panel state">
-          <h2>Tidak ada kartu cocok dengan filter saat ini</h2>
-          <p className="quiet">
-            Ubah kata kunci pencarian atau reset filter untuk melihat semua
-            kartu proyek.
-          </p>
-          <Button
-            variant="quiet"
-            onClick={() => {
-              setSearchQuery("");
-              setSprintFilter("ALL");
-              setAssigneeFilter("ALL");
-              setLabelFilter("ALL");
-            }}
-          >
-            Reset Filter
-          </Button>
+        <div className="page-container">
+          <div className="panel state">
+            <h2>Tidak ada kartu cocok dengan filter saat ini</h2>
+            <p className="quiet">
+              Ubah kata kunci pencarian atau reset filter untuk melihat semua
+              kartu proyek.
+            </p>
+            <Button variant="quiet" size="sm" onClick={resetAllFilters}>
+              <RotateCcwIcon size={13} />
+              Reset Filter
+            </Button>
+          </div>
         </div>
       ) : (
-        <div className="workbench-split">
-          <div className="stack">
-            <div
-              className="kanban-mobile-switcher"
-              role="region"
-              aria-label="Pilih Kolom Ponsel"
-            >
-              {visibleColumns.map((col) => {
-                const count = filteredTasks.filter(
-                  (t) => t.status === col.id,
-                ).length;
-                return (
-                  <Button
-                    key={col.id}
-                    variant={mobileColumn === col.id ? "primary" : "quiet"}
-                    onClick={() => {
-                      setMobileColumn(col.id);
-                    }}
-                  >
-                    {`${col.label} (${count})`}
-                  </Button>
-                );
-              })}
-            </div>
+        <div className="stack">
+          <div
+            className="kanban-mobile-switcher"
+            role="region"
+            aria-label="Pilih Kolom Ponsel"
+          >
+            {visibleColumns.map((col) => {
+              const count = filteredTasks.filter(
+                (t) => t.status === col.id,
+              ).length;
+              return (
+                <Button
+                  key={col.id}
+                  size="sm"
+                  variant={mobileColumn === col.id ? "primary" : "quiet"}
+                  onClick={() => {
+                    setMobileColumn(col.id);
+                  }}
+                >
+                  {`${col.label} (${count})`}
+                </Button>
+              );
+            })}
+          </div>
 
-            <div
-              ref={boardScrollRef}
-              className="kanban-board-scroll"
-              aria-label="6 Kolom Kanban"
-            >
-              {buildSwimlanes(filteredTasks, swimlaneMode).map((lane) => (
-                <div key={lane.key} className="swimlane-section stack">
-                  {lane.label.length > 0 && (
-                    <div className="swimlane-header">
-                      <strong>{lane.label}</strong>
-                      <span className="mono">{`${lane.tasks.length} kartu`}</span>
-                    </div>
-                  )}
-                  <div className="kanban-grid-6">
-                    {visibleColumns.map((col) => {
-                      const colTasks = lane.tasks.filter(
-                        (item) => item.status === col.id,
-                      );
-                      const colLimit = columnLimits[col.id] ?? PAGE_STEP;
-                      const visibleColTasks = colTasks.slice(0, colLimit);
-                      const hiddenCount =
-                        colTasks.length - visibleColTasks.length;
-                      const isDropTargetCol =
-                        dragSession !== null &&
-                        dragSession.targetStatus === col.id;
-                      const colClasses = [
-                        "kanban-column",
-                        mobileColumn === col.id
-                          ? "kanban-column-mobile-active"
-                          : "",
-                        isDropTargetCol ? "kanban-column-drop-target" : "",
-                      ]
-                        .filter((c) => c.length > 0)
-                        .join(" ");
-                      return (
-                        <div
-                          key={`${lane.key}-${col.id}`}
-                          className={colClasses}
-                          data-drop-column={col.id}
-                        >
-                          <div className="kanban-col-header">
+          <div
+            ref={boardScrollRef}
+            className={
+              isPanning
+                ? "kanban-board-scroll is-panning"
+                : "kanban-board-scroll"
+            }
+            aria-label="6 Kolom Kanban"
+            onWheel={handleBoardWheel}
+            onMouseDown={handleBoardMouseDown}
+          >
+            {buildSwimlanes(filteredTasks, swimlaneMode).map((lane) => (
+              <div key={lane.key} className="swimlane-section stack">
+                {lane.label.length > 0 && (
+                  <div className="swimlane-header">
+                    <strong>{lane.label}</strong>
+                    <span className="mono">{`${lane.tasks.length} kartu`}</span>
+                  </div>
+                )}
+                <div className="kanban-grid-6">
+                  {visibleColumns.map((col) => {
+                    const colTasks = lane.tasks.filter(
+                      (item) => item.status === col.id,
+                    );
+                    const colLimit = columnLimits[col.id] ?? PAGE_STEP;
+                    const visibleColTasks = colTasks.slice(0, colLimit);
+                    const hiddenCount =
+                      colTasks.length - visibleColTasks.length;
+                    const isDropTargetCol =
+                      dragSession !== null &&
+                      dragSession.targetStatus === col.id;
+                    const isOverWip =
+                      col.id === "IN_PROGRESS" &&
+                      colTasks.length > workbench.project.wipLimit;
+                    const colClasses = [
+                      "kanban-column",
+                      mobileColumn === col.id
+                        ? "kanban-column-mobile-active"
+                        : "",
+                      isDropTargetCol ? "kanban-column-drop-target" : "",
+                    ]
+                      .filter((c) => c.length > 0)
+                      .join(" ");
+
+                    return (
+                      <div
+                        key={`${lane.key}-${col.id}`}
+                        className={colClasses}
+                        data-drop-column={col.id}
+                        onDragOver={(event) => {
+                          handleColumnDragOver(col.id, event);
+                        }}
+                        onDrop={(event) => {
+                          handleColumnDrop(col.id, event);
+                        }}
+                      >
+                        <div className="kanban-lane-head">
+                          <div className="kanban-lane-title">
+                            <span
+                              className={laneDotClass(col.id)}
+                              aria-hidden="true"
+                            />
                             <h2>{col.label}</h2>
-                            <span className="mono">
-                              {col.id === "IN_PROGRESS"
-                                ? `${colTasks.length} / ${workbench.project.wipLimit}`
-                                : `${colTasks.length} tiket`}
-                            </span>
                           </div>
+                          <span
+                            className={
+                              isOverWip
+                                ? "lane-count lane-count-over"
+                                : "lane-count"
+                            }
+                          >
+                            {col.id === "IN_PROGRESS"
+                              ? `${colTasks.length}/${workbench.project.wipLimit}`
+                              : colTasks.length}
+                          </span>
+                        </div>
+
+                        <div className="kanban-lane-body">
                           {visibleColTasks.length === 0 ? (
-                            <p className="quiet kanban-empty-slot">
+                            <div className="kanban-empty-slot">
                               {isDropTargetCol
-                                ? "Lepaskan kartu di kolom ini"
-                                : "Kolom kosong"}
-                            </p>
+                                ? "Lepaskan kartu di sini"
+                                : "Belum ada kartu"}
+                            </div>
                           ) : (
                             visibleColTasks.map((item) => {
                               const showBeforeLine =
@@ -1573,21 +1703,16 @@ export function KanbanBoardPanel({
                                       aria-hidden="true"
                                     />
                                   )}
-                                  <TaskCard
-                                    projectId={workbench.project.id}
+                                  <CompactTaskCard
                                     item={item}
                                     canMutate={canMutate}
                                     canDrag={sortMode === "manual"}
                                     isDragging={
                                       dragSession?.taskCode === item.code
                                     }
-                                    selected={activeTaskCode === item.code}
                                     bulkSelected={bulkCodes.includes(item.code)}
                                     onToggleBulk={() => {
                                       toggleBulkCode(item.code);
-                                    }}
-                                    onSelect={() => {
-                                      setSelectedTask(item.code);
                                     }}
                                     onOpenDetail={() => {
                                       openDetail(item.code);
@@ -1595,10 +1720,11 @@ export function KanbanBoardPanel({
                                     onOpenMove={() => {
                                       setMoveDialog({ taskCode: item.code });
                                     }}
-                                    onQuickStatus={(next) => {
-                                      commitMove(item, next);
-                                    }}
-                                    onStartPointerDrag={startPointerDrag}
+                                    onNativeDragStart={handleNativeDragStart}
+                                    onNativeDragEnd={clearDrag}
+                                    onCardDragOver={handleCardDragOver}
+                                    onCardDrop={handleCardDrop}
+                                    onStartTouchDrag={startTouchDrag}
                                   />
                                   {showAfterLine && (
                                     <div
@@ -1610,9 +1736,11 @@ export function KanbanBoardPanel({
                               );
                             })
                           )}
+
                           {hiddenCount > 0 && (
                             <Button
                               variant="quiet"
+                              size="sm"
                               onClick={() => {
                                 setColumnLimits((prev) => ({
                                   ...prev,
@@ -1621,9 +1749,10 @@ export function KanbanBoardPanel({
                                 }));
                               }}
                             >
-                              {`Muat lebih banyak (${hiddenCount} tersisa di kolom)`}
+                              {`Muat +${hiddenCount} kartu`}
                             </Button>
                           )}
+
                           {dragSession?.slotKey === `${col.id}:last` &&
                             visibleColTasks.length > 0 && (
                               <div
@@ -1632,54 +1761,43 @@ export function KanbanBoardPanel({
                               />
                             )}
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
-
-            {cancelledTasks.length > 0 && (
-              <details className="kanban-archive">
-                <summary className="kanban-archive-summary">
-                  <span>{`Arsip CANCELLED (${cancelledTasks.length})`}</span>
-                  <span className="mono">Klik untuk lihat</span>
-                </summary>
-                <div className="kanban-archive-grid">
-                  {cancelledTasks.map((item) => (
-                    <TaskCard
-                      key={item.id}
-                      projectId={workbench.project.id}
-                      item={item}
-                      canMutate={canMutate}
-                      canDrag={false}
-                      isDragging={false}
-                      selected={activeTaskCode === item.code}
-                      onSelect={() => {
-                        setSelectedTask(item.code);
-                      }}
-                      onOpenDetail={() => {
-                        openDetail(item.code);
-                      }}
-                      onOpenMove={() => {
-                        setMoveDialog({ taskCode: item.code });
-                      }}
-                      onQuickStatus={(next) => {
-                        commitMove(item, next);
-                      }}
-                      onStartPointerDrag={startPointerDrag}
-                    />
-                  ))}
-                </div>
-              </details>
-            )}
+              </div>
+            ))}
           </div>
 
-          {activeTaskCode !== null && (
-            <CapsuleInspector
-              projectId={workbench.project.id}
-              taskCode={activeTaskCode}
-            />
+          {cancelledTasks.length > 0 && (
+            <details className="kanban-archive">
+              <summary className="kanban-archive-summary">
+                <span>{`Arsip CANCELLED (${cancelledTasks.length})`}</span>
+                <span className="mono quiet">Klik untuk buka</span>
+              </summary>
+              <div className="kanban-archive-grid">
+                {cancelledTasks.map((item) => (
+                  <CompactTaskCard
+                    key={item.id}
+                    item={item}
+                    canMutate={canMutate}
+                    canDrag={false}
+                    isDragging={false}
+                    onOpenDetail={() => {
+                      openDetail(item.code);
+                    }}
+                    onOpenMove={() => {
+                      setMoveDialog({ taskCode: item.code });
+                    }}
+                    onNativeDragStart={handleNativeDragStart}
+                    onNativeDragEnd={clearDrag}
+                    onCardDragOver={handleCardDragOver}
+                    onCardDrop={handleCardDrop}
+                    onStartTouchDrag={startTouchDrag}
+                  />
+                ))}
+              </div>
+            </details>
           )}
         </div>
       )}
@@ -1713,6 +1831,7 @@ export function KanbanBoardPanel({
 
       {detailTask !== null && (
         <TaskDetailDialog
+          key={detailTask.code}
           projectId={workbench.project.id}
           item={detailTask}
           canMutate={canMutate}
@@ -1728,9 +1847,8 @@ export function KanbanBoardPanel({
                 : {}),
             });
           }}
-          onInspectCapsule={() => {
-            setSelectedTask(detailTask.code);
-            closeDetail();
+          onQuickStatus={(next) => {
+            commitMove(detailTask, next);
           }}
           onClose={closeDetail}
         />

@@ -4,6 +4,8 @@ import { useServices } from "@/app/services";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import { PlusIcon } from "@/components/ui/icons";
+import { Badge, StatTile, SurfaceCard } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import * as schema from "@/core/api/schemas";
@@ -189,28 +191,38 @@ function UpsertSprintDialog({
           >
             {(field) => <field.Text label="Nama Sprint" />}
           </form.AppField>
-          <form.AppField name="status">
-            {(field) => (
-              <field.Select
-                label="Status Sprint (maks 1 ACTIVE)"
-                placeholder="Pilih status"
-                options={sprintStatusOptions}
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="capacityPoints">
-            {(field) => <field.Text label="Kapasitas Story Points" />}
-          </form.AppField>
-          <form.AppField name="startDate">
-            {(field) => (
-              <field.Text label="Tanggal Mulai" hint="Format YYYY-MM-DD" />
-            )}
-          </form.AppField>
-          <form.AppField name="endDate">
-            {(field) => (
-              <field.Text label="Tanggal Selesai" hint="Format YYYY-MM-DD" />
-            )}
-          </form.AppField>
+          <div className="two-col">
+            <form.AppField name="status">
+              {(field) => (
+                <field.Select
+                  label="Status Sprint (maks 1 ACTIVE)"
+                  placeholder="Pilih status"
+                  options={sprintStatusOptions}
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="capacityPoints">
+              {(field) => <field.Text label="Kapasitas Story Points" />}
+            </form.AppField>
+          </div>
+          <div className="two-col">
+            <form.AppField name="startDate">
+              {(field) => (
+                <field.Date
+                  label="Tanggal Mulai"
+                  placeholder="Pilih tanggal mulai"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="endDate">
+              {(field) => (
+                <field.Date
+                  label="Tanggal Selesai"
+                  placeholder="Pilih tanggal selesai"
+                />
+              )}
+            </form.AppField>
+          </div>
           <form.AppField name="goalMd">
             {(field) => <field.LongText label="Sprint Goal" />}
           </form.AppField>
@@ -429,129 +441,150 @@ export function ScrumMetricsPanel({
   return (
     <section className="stack" aria-label="Agile Scrum, RTM & Metrics">
       <div className="metrics-grid" aria-label="Metrik Sprint">
-        <div className="metric-card">
-          <span className="quiet">Sprint Aktif</span>
-          <span className="metric-value">
-            {metrics.activeSprintCode.length > 0
-              ? metrics.activeSprintCode
-              : "-"}
-          </span>
-          <span className="mono">{`${metrics.completedPoints} / ${metrics.totalPoints} pts selesai`}</span>
-        </div>
-        <div className="metric-card">
-          <span className="quiet">Cycle Time (Rata-rata · P50 · P85)</span>
-          <span className="metric-value">
-            {metrics.cycleTimeSampleSize > 0
+        <StatTile
+          label="Sprint Aktif"
+          value={
+            metrics.activeSprintCode.length > 0 ? metrics.activeSprintCode : "-"
+          }
+          meta={`${metrics.completedPoints} / ${metrics.totalPoints} SP selesai`}
+          tone="accent"
+        />
+        <StatTile
+          label="Cycle Time (Rata-rata · P50 · P85)"
+          value={
+            metrics.cycleTimeSampleSize > 0
               ? `${metrics.avgCycleTimeHrs.toFixed(1)} j`
-              : "Belum cukup sampel"}
-          </span>
-          <span className="mono">
-            {metrics.cycleTimeSampleSize > 0
+              : "n=0"
+          }
+          meta={
+            metrics.cycleTimeSampleSize > 0
               ? `P50 ${metrics.cycleTimeP50Hrs.toFixed(1)}j · P85 ${metrics.cycleTimeP85Hrs.toFixed(1)}j (n=${metrics.cycleTimeSampleSize})`
-              : "IN_PROGRESS -> DONE (n=0)"}
-          </span>
-        </div>
-        <div className="metric-card">
-          <span className="quiet">WIP Aktif vs Dalam Alur</span>
-          <span className="metric-value">
-            {`${metrics.activeWipCount} / ${workbench.project.wipLimit}`}
-          </span>
-          <span className="mono">
-            {`Alur: ${metrics.inFlowWipCount} (Blokir ${metrics.blockedCount} · Review ${metrics.reviewCount})`}
-          </span>
-        </div>
-        <div className="metric-card">
-          <span className="quiet">Throughput &amp; Buka Ulang</span>
-          <span className="metric-value">{`${metrics.completedUniqueCount} unik`}</span>
-          <span className="mono">
-            {`Selesai ${metrics.completedEventsCount}x · Reopen ${metrics.reopenEventsCount}x · Batal ${metrics.cancelledCount}`}
-          </span>
-        </div>
-        <div className="metric-card">
-          <span className="quiet">Rasio REFACTOR</span>
-          <span className="metric-value">{`${metrics.refactorRatioPct.toFixed(1)}%`}</span>
-          <span className="mono">Dampak perubahan ADR/ERD</span>
-        </div>
-        <div className="metric-card">
-          <span className="quiet">Cakupan RTM</span>
-          <span className="metric-value">{`${metrics.rtmCoveragePct.toFixed(0)}%`}</span>
-          <span className="mono">{`${workbench.requirements.length} requirement FR-*`}</span>
-        </div>
+              : "IN_PROGRESS -> DONE"
+          }
+        />
+        <StatTile
+          label="WIP Aktif vs Dalam Alur"
+          value={`${metrics.activeWipCount} / ${workbench.project.wipLimit}`}
+          meta={`Alur ${metrics.inFlowWipCount} · Blokir ${metrics.blockedCount} · Review ${metrics.reviewCount}`}
+          tone={metrics.blockedCount > 0 ? "warn" : "neutral"}
+        />
+        <StatTile
+          label="Throughput & Buka Ulang"
+          value={`${metrics.completedUniqueCount} unik`}
+          meta={`Selesai ${metrics.completedEventsCount}x · Reopen ${metrics.reopenEventsCount}x · Batal ${metrics.cancelledCount}`}
+        />
+        <StatTile
+          label="Rasio REFACTOR"
+          value={`${metrics.refactorRatioPct.toFixed(1)}%`}
+          meta="Dampak perubahan ADR/ERD"
+        />
+        <StatTile
+          label="Cakupan RTM"
+          value={`${metrics.rtmCoveragePct.toFixed(0)}%`}
+          meta={`${workbench.requirements.length} requirement FR-*`}
+          tone={metrics.rtmCoveragePct >= 80 ? "accent" : "warn"}
+        />
       </div>
 
       <div className="two-col">
-        <div className="panel stack">
-          <h2>Sprint Burndown</h2>
+        <SurfaceCard title="Sprint Burndown">
           <BurndownChart metrics={metrics} />
-        </div>
-        <div className="panel stack">
-          <h2>Sprint Velocity</h2>
+        </SurfaceCard>
+        <SurfaceCard title="Sprint Velocity">
           <VelocityChart metrics={metrics} />
-        </div>
+        </SurfaceCard>
       </div>
 
       <div className="two-col">
-        <div className="panel stack">
-          <div className="page-header">
-            <h2>Epics ({workbench.epics.length})</h2>
-            {canMutate && (
+        <SurfaceCard
+          title={`Epics (${workbench.epics.length})`}
+          actions={
+            canMutate ? (
               <Button
+                size="sm"
                 variant="quiet"
                 onClick={() => {
                   setEpicOpen(true);
                 }}
               >
+                <PlusIcon size={13} />
                 Tambah Epic
               </Button>
-            )}
-          </div>
+            ) : undefined
+          }
+        >
           {workbench.epics.length === 0 ? (
             <p className="quiet">Belum ada Epic terdaftar.</p>
           ) : (
-            <ul className="dod-list">
+            <ul className="audit-list">
               {workbench.epics.map((ep) => (
-                <li key={ep.id} className="dod-item">
+                <li key={ep.id} className="audit-row">
                   <span>
                     <strong className="mono">{ep.code}</strong> · {ep.title}
                   </span>
-                  <span className="mono">{`${ep.priority} · ${ep.status}`}</span>
+                  <div className="row-tight">
+                    <Badge tone={ep.priority === "P0" ? "danger" : "neutral"}>
+                      {ep.priority}
+                    </Badge>
+                    <Badge>{ep.status}</Badge>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </SurfaceCard>
 
-        <div className="panel stack">
-          <div className="page-header">
-            <h2>Sprints ({workbench.sprints.length})</h2>
-            {canMutate && (
+        <SurfaceCard
+          title={`Sprints (${workbench.sprints.length})`}
+          actions={
+            canMutate ? (
               <Button
+                size="sm"
                 onClick={() => {
                   setSprintDialog("new");
                 }}
               >
+                <PlusIcon size={14} />
                 Buat Sprint
               </Button>
-            )}
-          </div>
+            ) : undefined
+          }
+        >
           {workbench.sprints.length === 0 ? (
             <p className="quiet">Belum ada Sprint terdaftar.</p>
           ) : (
-            <div className="stack">
+            <div className="stack-sm">
               {workbench.sprints.map((sp) => (
-                <article key={sp.id} className="kanban-card">
+                <article key={sp.id} className="sub-card">
                   <div className="kanban-col-header">
-                    <span className="mono">{`${sp.code} · ${sp.status}`}</span>
-                    <span className="mono">{`${sp.capacityPoints} pts`}</span>
+                    <div className="row-tight">
+                      <span className="mono">{sp.code}</span>
+                      <Badge
+                        tone={
+                          sp.status === "ACTIVE"
+                            ? "accent"
+                            : sp.status === "PLANNING"
+                              ? "warn"
+                              : "neutral"
+                        }
+                      >
+                        {sp.status}
+                      </Badge>
+                    </div>
+                    <Badge>{`${sp.capacityPoints} SP`}</Badge>
                   </div>
-                  <h2>{sp.name}</h2>
+                  <h3>{sp.name}</h3>
+                  {(sp.startDate.length > 0 || sp.endDate.length > 0) && (
+                    <span className="mono quiet">{`${sp.startDate || "?"} -> ${sp.endDate || "?"}`}</span>
+                  )}
                   {sp.goalMd.length > 0 && <p className="quiet">{sp.goalMd}</p>}
                   {sp.retroSummaryMd.length > 0 && (
                     <p className="field-hint">{`Retro: ${sp.retroSummaryMd}`}</p>
                   )}
                   {canMutate && (
-                    <div className="row">
+                    <div className="row-tight">
                       <Button
+                        size="sm"
                         variant="quiet"
                         onClick={() => {
                           setSprintDialog(sp);
@@ -561,6 +594,7 @@ export function ScrumMetricsPanel({
                       </Button>
                       {sp.status === "PLANNING" && (
                         <Button
+                          size="sm"
                           disabled={saveSprint.isPending}
                           onClick={() => {
                             setSprintStatus(sp, "ACTIVE");
@@ -571,6 +605,7 @@ export function ScrumMetricsPanel({
                       )}
                       {sp.status === "ACTIVE" && (
                         <Button
+                          size="sm"
                           variant="quiet"
                           disabled={saveSprint.isPending}
                           onClick={() => {
@@ -586,24 +621,17 @@ export function ScrumMetricsPanel({
               ))}
             </div>
           )}
-        </div>
+        </SurfaceCard>
       </div>
 
-      <div className="panel stack">
-        <div>
-          <h2>Requirement Traceability Matrix (RTM)</h2>
-          <p className="quiet">
-            Melacak cakupan nyata{" "}
-            <span className="mono">
-              FR-* -&gt; API-* -&gt; ERD-* -&gt; MOCK-* -&gt; TASK-*
-            </span>{" "}
-            dari seluruh graf proyek.
-          </p>
-        </div>
+      <SurfaceCard
+        title="Requirement Traceability Matrix (RTM)"
+        description="Melacak cakupan nyata FR-* -> API-* -> ERD-* -> MOCK-* -> TASK-* dari seluruh graf proyek."
+      >
         {workbench.rtm.length === 0 ? (
           <p className="quiet">
-            Tambahkan requirement <span className="mono">FR-*</span> di Tab 2
-            untuk mulai memantau matriks keterlacakan.
+            Tambahkan requirement <span className="mono">FR-*</span> di tab
+            PRD/SRS &amp; ADR untuk mulai memantau matriks keterlacakan.
           </p>
         ) : (
           <div className="table-frame">
@@ -630,14 +658,26 @@ export function ScrumMetricsPanel({
                     <td className="mono">
                       {`${row.doneTasks}/${row.totalTasks} ${row.taskCodes.length > 0 ? `(${row.taskCodes.join(", ")})` : ""}`}
                     </td>
-                    <td className="mono">{row.status}</td>
+                    <td>
+                      <Badge
+                        tone={
+                          row.status === "DONE"
+                            ? "success"
+                            : row.status === "IN_PROGRESS"
+                              ? "accent"
+                              : "warn"
+                        }
+                      >
+                        {row.status}
+                      </Badge>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </div>
+      </SurfaceCard>
 
       <BatchValidatorPanel workbench={workbench} />
 

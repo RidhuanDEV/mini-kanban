@@ -6,6 +6,8 @@ import { DeleteDialog, NameDialog } from "@/components/item-dialogs";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { columnsFor, DataTable } from "@/components/ui/data-table";
+import { PlusIcon } from "@/components/ui/icons";
+import { Badge } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { listAll } from "@/core/api/queries";
 import { permissionName, type Permission } from "@/core/api/schemas";
@@ -33,14 +35,21 @@ export function PermissionsPage() {
   };
 
   return (
-    <div className="stack">
+    <div className="page-container stack">
       <header className="page-header">
-        <h1>Permissions</h1>
+        <div className="stack-sm">
+          <h1>Permissions</h1>
+          <p className="quiet">
+            Daftar kode izin backend untuk otorisasi peran.
+          </p>
+        </div>
         <Button
+          size="sm"
           onClick={() => {
             setOpen({ kind: "new" });
           }}
         >
+          <PlusIcon size={14} />
           Add permission
         </Button>
       </header>
@@ -98,7 +107,11 @@ export function PermissionsPage() {
 
 function permissionColumns(onOpen: (open: Open) => void) {
   return column.columns([
-    column.accessor("name", { header: "Name", enableSorting: false }),
+    column.accessor("name", {
+      header: "Name",
+      enableSorting: false,
+      cell: ({ getValue }) => <Badge>{getValue()}</Badge>,
+    }),
     column.display({
       id: "actions",
       header: () => <span className="visually-hidden">Actions</span>,
@@ -106,6 +119,7 @@ function permissionColumns(onOpen: (open: Open) => void) {
         <div className="actions">
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Rename ${permission.name}`}
             onClick={() => {
               onOpen({ kind: "rename", permission });
@@ -115,6 +129,7 @@ function permissionColumns(onOpen: (open: Open) => void) {
           </Button>
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Delete ${permission.name}`}
             onClick={() => {
               onOpen({ kind: "delete", permission });

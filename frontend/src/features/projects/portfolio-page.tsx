@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useServices } from "@/app/services";
 import { QueryView } from "@/components/query-view";
 import { SelectField, TextField } from "@/components/ui/fields";
+import { KanbanIcon } from "@/components/ui/icons";
+import { Badge, StatTile, SurfaceCard } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { queryFor } from "@/core/api/queries";
 import { formatAgeHours } from "./task-dialogs";
@@ -16,6 +18,34 @@ const portfolioStatusOptions = [
   { id: "IN_REVIEW", name: "In Review" },
   { id: "DONE", name: "Done" },
 ] as const;
+
+function priorityTone(p: string): "danger" | "warn" | "neutral" {
+  if (p === "P0") {
+    return "danger";
+  }
+  if (p === "P1") {
+    return "warn";
+  }
+  return "neutral";
+}
+
+function statusTone(
+  s: string,
+): "success" | "danger" | "warn" | "accent" | "neutral" {
+  if (s === "DONE") {
+    return "success";
+  }
+  if (s === "BLOCKED") {
+    return "danger";
+  }
+  if (s === "IN_REVIEW") {
+    return "warn";
+  }
+  if (s === "IN_PROGRESS" || s === "READY") {
+    return "accent";
+  }
+  return "neutral";
+}
 
 export function PortfolioPage() {
   const { api } = useServices();
@@ -33,9 +63,9 @@ export function PortfolioPage() {
   );
 
   return (
-    <div className="stack">
+    <div className="page-container stack">
       <div className="page-header">
-        <div>
+        <div className="stack-xs">
           <h1>Portfolio Lintas Proyek</h1>
           <p className="quiet">
             Hanya menampilkan proyek tempat akun Anda terdaftar pada{" "}
@@ -43,20 +73,27 @@ export function PortfolioPage() {
             dan daftar kartu terisolasi penuh sesuai izin pengguna.
           </p>
         </div>
-        <Link to="/projects" className="button quiet">
+        <Link to="/projects" className="button button-quiet button-sm">
+          <KanbanIcon size={14} />
           Buka Workbench Proyek
         </Link>
       </div>
 
-      <section className="panel stack" aria-label="Filter Portfolio">
-        <div className="two-col">
-          <TextField
-            label="Cari kode kartu, judul, atau proyek"
-            value={searchQuery}
-            placeholder="Contoh: TASK-1 atau nama proyek..."
-            onValueChange={setSearchQuery}
-          />
+      <section className="kanban-control-bar" aria-label="Filter Portfolio">
+        <div className="kanban-toolbar-primary">
+          <div className="kanban-search-wrap">
+            <TextField
+              compact
+              label="Cari kode kartu, judul, atau proyek"
+              value={searchQuery}
+              placeholder="Cari TASK-1, judul, atau nama proyek..."
+              onValueChange={setSearchQuery}
+            />
+          </div>
+        </div>
+        <div className="kanban-filter-select">
           <SelectField
+            compact
             label="Filter Status Kartu"
             value={statusFilter}
             placeholder="Semua status"
@@ -70,65 +107,79 @@ export function PortfolioPage() {
         {({ data }) => (
           <div className="stack">
             <section className="kpi-grid" aria-label="Ringkasan Portfolio">
-              <div className="kpi-card">
-                <span className="quiet">Proyek Terotorisasi</span>
-                <strong>{data.totalProjects}</strong>
-                <span className="mono">{`${data.totalTasks} total kartu`}</span>
-              </div>
-              <div className="kpi-card">
-                <span className="quiet">WIP Aktif / Dalam Alur</span>
-                <strong>{`${data.activeWipTotal} / ${data.inFlowWipTotal}`}</strong>
-                <span className="mono">Lintas semua proyek Anda</span>
-              </div>
-              <div className="kpi-card">
-                <span className="quiet">Kartu Terblokir</span>
-                <strong>{data.blockedTotal}</strong>
-                <span className="mono">Perlu perhatian segera</span>
-              </div>
-              <div className="kpi-card">
-                <span className="quiet">Antrean Review</span>
-                <strong>{data.reviewTotal}</strong>
-                <span className="mono">Menunggu tinjauan manusia</span>
-              </div>
+              <StatTile
+                label="Proyek Terotorisasi"
+                value={data.totalProjects}
+                meta={`${data.totalTasks} total kartu`}
+              />
+              <StatTile
+                label="WIP Aktif / Dalam Alur"
+                value={`${data.activeWipTotal} / ${data.inFlowWipTotal}`}
+                meta="Lintas semua proyek Anda"
+                tone="accent"
+              />
+              <StatTile
+                label="Kartu Terblokir"
+                value={data.blockedTotal}
+                meta="Perlu perhatian segera"
+                tone={data.blockedTotal > 0 ? "danger" : "neutral"}
+              />
+              <StatTile
+                label="Antrean Review"
+                value={data.reviewTotal}
+                meta="Menunggu tinjauan manusia"
+                tone={data.reviewTotal > 0 ? "warn" : "neutral"}
+              />
             </section>
 
-            <section className="panel stack" aria-label="Daftar Proyek Anda">
-              <h2>Proyek dalam Ruang Lingkup Akun Ini</h2>
+            <SurfaceCard
+              title="Proyek dalam Ruang Lingkup Akun Ini"
+              ariaLabel="Daftar Proyek Anda"
+            >
               {data.projects.length === 0 ? (
                 <p className="quiet">
                   Belum ada proyek yang dapat diakses. Buat proyek baru di
                   halaman Mini Kanban.
                 </p>
               ) : (
-                <div className="stack">
+                <div className="stack-sm">
                   {data.projects.map((proj) => (
-                    <article key={proj.projectId} className="item-card stack">
+                    <article key={proj.projectId} className="sub-card">
                       <div className="kanban-col-header">
                         <strong>{`${proj.projectCode} — ${proj.projectName}`}</strong>
-                        <span className="mono">{`${proj.viewerRole} · ${proj.policyProfile}`}</span>
+                        <div className="row-tight">
+                          <Badge tone="accent">{proj.viewerRole}</Badge>
+                          <Badge>{proj.policyProfile}</Badge>
+                        </div>
                       </div>
                       <div className="meta-row">
-                        <span className="assignee-chip">{`Aktif ${proj.activeWipCount}/${proj.wipLimit}`}</span>
-                        <span className="assignee-chip">{`Dalam alur ${proj.inFlowWipCount}`}</span>
-                        <span className="assignee-chip">{`Terblokir ${proj.blockedCount}`}</span>
-                        <span className="assignee-chip">{`Review ${proj.reviewCount}`}</span>
-                        <span className="assignee-chip">
+                        <Badge>{`Aktif ${proj.activeWipCount}/${proj.wipLimit}`}</Badge>
+                        <Badge>{`Dalam alur ${proj.inFlowWipCount}`}</Badge>
+                        <Badge
+                          tone={proj.blockedCount > 0 ? "danger" : "neutral"}
+                        >{`Terblokir ${proj.blockedCount}`}</Badge>
+                        <Badge
+                          tone={proj.reviewCount > 0 ? "warn" : "neutral"}
+                        >{`Review ${proj.reviewCount}`}</Badge>
+                        <Badge>
                           {proj.oldestReviewAgeHrs > 0
                             ? `Review tertua ${formatAgeHours(proj.oldestReviewAgeHrs)}`
                             : "Review tertua: -"}
-                        </span>
+                        </Badge>
                         {proj.staleApprovalsCount > 0 && (
-                          <span className="badge-warn">{`${proj.staleApprovalsCount} persetujuan STALE`}</span>
+                          <Badge tone="warn">{`${proj.staleApprovalsCount} persetujuan STALE`}</Badge>
                         )}
                       </div>
                     </article>
                   ))}
                 </div>
               )}
-            </section>
+            </SurfaceCard>
 
-            <section className="panel stack" aria-label="Kartu Lintas Proyek">
-              <h2>{`Hasil Kartu Terotorisasi (${data.matchingTasks.length})`}</h2>
+            <SurfaceCard
+              title={`Hasil Kartu Terotorisasi (${data.matchingTasks.length})`}
+              ariaLabel="Kartu Lintas Proyek"
+            >
               {data.matchingTasks.length === 0 ? (
                 <p className="quiet">
                   Tidak ada kartu yang cocok dengan filter di proyek milik Anda.
@@ -159,8 +210,16 @@ export function PortfolioPage() {
                               </span>
                             )}
                           </td>
-                          <td className="mono">{hit.status}</td>
-                          <td className="mono">{hit.priority}</td>
+                          <td>
+                            <Badge tone={statusTone(hit.status)}>
+                              {hit.status}
+                            </Badge>
+                          </td>
+                          <td>
+                            <Badge tone={priorityTone(hit.priority)}>
+                              {hit.priority}
+                            </Badge>
+                          </td>
                           <td>
                             {hit.assigneeLabel.length > 0
                               ? hit.assigneeLabel
@@ -172,7 +231,7 @@ export function PortfolioPage() {
                   </table>
                 </div>
               )}
-            </section>
+            </SurfaceCard>
           </div>
         )}
       </QueryView>

@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Button } from "./button";
 import { Message } from "./feedback";
+import { CloseIcon } from "./icons";
 
 interface DialogProps {
   title: string;
+  subtitle?: string | undefined;
+  size?: "md" | "lg";
   onClose: () => void;
   children: ReactNode;
 }
@@ -12,7 +15,13 @@ interface DialogProps {
  * Render it to open it and remove it to close it. The browser traps focus,
  * handles Escape and returns focus to the opener.
  */
-export function Dialog({ title, onClose, children }: DialogProps) {
+export function Dialog({
+  title,
+  subtitle,
+  size = "md",
+  onClose,
+  children,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -27,16 +36,31 @@ export function Dialog({ title, onClose, children }: DialogProps) {
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={size === "lg" ? "dialog dialog-lg" : "dialog"}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
     >
-      <div className="stack">
-        <h2 id={titleId}>{title}</h2>
-        {children}
+      <div className="dialog-body">
+        <div className="dialog-header">
+          <div className="dialog-title-group">
+            <h2 id={titleId}>{title}</h2>
+            {subtitle !== undefined && subtitle.length > 0 && (
+              <p className="quiet mono">{subtitle}</p>
+            )}
+          </div>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label="Tutup dialog"
+            onClick={onClose}
+          >
+            <CloseIcon size={15} />
+          </Button>
+        </div>
+        <div className="stack">{children}</div>
       </div>
     </dialog>
   );

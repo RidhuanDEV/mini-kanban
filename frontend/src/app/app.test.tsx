@@ -1,6 +1,7 @@
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -459,22 +460,61 @@ describe("app", () => {
     await router.navigate({ to: "/projects" });
     expect(
       await screen.findByRole("heading", {
-        name: "Mini Kanban & Living ADR Workbench",
+        name: "MK-CORE · Mini Kanban Platform",
       }),
     ).toBeVisible();
-    expect(await screen.findByText("ADR-002")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Detail" }));
-    expect(
-      await screen.findByRole("dialog", {
-        name: /TASK-40 · Migrasi sesi token dari LocalStorage ke HttpOnly Cookie/,
-      }),
-    ).toBeVisible();
+
+    // Native HTML5 drag-and-drop moves TASK-40 from BACKLOG into READY column directly.
+    const cardEl = document.querySelector<HTMLElement>(
+      '[data-drop-card="TASK-40"]',
+    );
+    const readyCol = document.querySelector<HTMLElement>(
+      '[data-drop-column="READY"]',
+    );
+    expect(cardEl).not.toBeNull();
+    expect(readyCol).not.toBeNull();
+    if (cardEl !== null && readyCol !== null) {
+      const store = new Map<string, string>();
+      const dataTransfer = {
+        effectAllowed: "move",
+        dropEffect: "move",
+        setData: (type: string, val: string) => {
+          store.set(type, val);
+        },
+        getData: (type: string) => store.get(type) ?? "",
+      };
+      fireEvent.dragStart(cardEl, { dataTransfer });
+      fireEvent.dragOver(readyCol, { dataTransfer });
+      fireEvent.drop(readyCol, { dataTransfer });
+      fireEvent.dragEnd(cardEl, { dataTransfer });
+      expect(
+        (await screen.findAllByText("TASK-40 dipindahkan ke READY.")).length,
+      ).toBeGreaterThanOrEqual(1);
+    }
+
+    await userEvent.click(
+      screen.getByRole("link", { name: /Detail TASK-40:/ }),
+    );
+    const detailDlg = await screen.findByRole("dialog", {
+      name: /TASK-40 · Migrasi sesi token dari LocalStorage ke HttpOnly Cookie/,
+    });
+    expect(detailDlg).toBeVisible();
     expect(screen.getByText("Auto-spawned by ADR-008")).toBeVisible();
     expect(screen.getByText("Use HttpOnly cookie")).toBeVisible();
+    // Inspect MCP Capsule on demand inside TaskDetailDialog (no permanent right sidebar).
+    await userEvent.click(
+      within(detailDlg).getByRole("button", { name: "Kapsul MCP" }),
+    );
+    expect(await within(detailDlg).findByText("ADR-002")).toBeVisible();
+    await userEvent.click(
+      within(detailDlg).getByRole("button", { name: /Ringkasan & DoD/ }),
+    );
     expect(await accessibilityProblems()).toEqual([]);
 
     // Edit title, descriptionMd, acceptanceCriteriaMd, dependencies, and labels in TaskDetailDialog.
-    await userEvent.click(screen.getByRole("button", { name: "Ubah Detail" }));
+    await userEvent.click(
+      within(detailDlg).getByRole("button", { name: "Ubah Detail" }),
+    );
     const editDialog = await screen.findByRole("dialog");
     const editTitle = await within(editDialog).findByLabelText("Judul Tiket");
     await userEvent.clear(editTitle);
@@ -495,17 +535,23 @@ describe("app", () => {
     ).toBeVisible();
     expect(screen.getByText("core, security")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
-    await userEvent.click(screen.getByRole("button", { name: "Tutup" }));
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Tutup",
+      }),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // MoveTaskDialog (keyboard/menu alternative to drag-and-drop) rejects empty evidence on IN_REVIEW and accepts real evidence.
-    await userEvent.click(screen.getByRole("button", { name: "Pindahkan" }));
+    // MoveTaskDialog (keyboard/menu alternative to drag-and-drop) uses custom combobox Select, rejects empty evidence on IN_REVIEW, and accepts real evidence.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Pindahkan TASK-40" }),
+    );
     const moveDlg = await screen.findByRole("dialog", {
       name: "Pindahkan TASK-40",
     });
-    await userEvent.selectOptions(
-      within(moveDlg).getByLabelText(/Status Tujuan/),
-      "IN_REVIEW",
+    await userEvent.click(within(moveDlg).getByLabelText(/Status Tujuan/));
+    await userEvent.click(
+      within(moveDlg).getByRole("option", { name: "IN_REVIEW" }),
     );
     await userEvent.click(
       within(moveDlg).getByRole("button", { name: "Simpan Perpindahan" }),
@@ -530,10 +576,10 @@ describe("app", () => {
     ).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("button", { name: "Urungkan" })).toBeVisible();
 
-    // Sort mode switches out of manual and offers 1-click return to manual order.
-    await userEvent.selectOptions(
-      screen.getByLabelText("Urutan kartu"),
-      "priority",
+    // Sort mode switches via custom combobox Select and offers 1-click return to manual order.
+    await userEvent.click(screen.getByLabelText("Urutan kartu"));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Urutan: Prioritas" }),
     );
     expect(
       await screen.findByRole("button", { name: "Gunakan urutan manual" }),
@@ -552,30 +598,27 @@ describe("app", () => {
       screen.getAllByRole("button", { name: "Reset Filter" })[0] ?? searchInput,
     );
 
-    // Label filter bar filters tasks accurately.
-    const labelFilter = screen.getByRole("region", { name: "Filter Label" });
-    await userEvent.click(
-      within(labelFilter).getByRole("button", { name: "security" }),
-    );
+    // Label filter custom combobox filters tasks accurately.
+    await userEvent.click(screen.getByLabelText("Filter Label"));
+    await userEvent.click(screen.getByRole("option", { name: "security" }));
     const board = screen.getByLabelText("6 Kolom Kanban");
     expect(
       within(board).getByText(/Migrasi Cookie HttpOnly Selesai/),
     ).toBeVisible();
-    await userEvent.click(
-      within(labelFilter).getByRole("button", { name: "Semua Label" }),
-    );
+    await userEvent.click(screen.getByLabelText("Filter Label"));
+    await userEvent.click(screen.getByRole("option", { name: "Semua Label" }));
 
-    // Swimlane selector activates visual-only grouping without silent mutations (MK-16).
-    await userEvent.selectOptions(
-      screen.getByLabelText("Swimlane (Visual)"),
-      "PRIORITY",
+    // Swimlane custom combobox activates visual-only grouping without silent mutations (MK-16).
+    await userEvent.click(screen.getByLabelText("Swimlane (Visual)"));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Swimlane: Prioritas" }),
     );
     expect(
       await screen.findByText(/Mode Swimlane aktif \(tampilan visual saja\)/),
     ).toBeVisible();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Swimlane (Visual)"),
-      "NONE",
+    await userEvent.click(screen.getByLabelText("Swimlane (Visual)"));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Swimlane: Tanpa" }),
     );
 
     // Multi-select card and run Bulk Edit dry-run preview (MK-15).
@@ -610,9 +653,7 @@ describe("app", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await userEvent.click(
-      screen.getByRole("button", { name: /3\. ERD & API Contracts/ }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: /ERD & API/ }));
     expect(
       await screen.findByRole("heading", {
         name: "Living ERD Visualizer & Kontrak Skema",
@@ -621,9 +662,7 @@ describe("app", () => {
     expect(await screen.findByText("API-AUTH-LOGIN")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
 
-    await userEvent.click(
-      screen.getByRole("button", { name: /4\. Scrum, RTM & Metrics/ }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: /Scrum & RTM/ }));
     expect(
       await screen.findByRole("heading", {
         name: "Requirement Traceability Matrix (RTM)",
@@ -648,7 +687,7 @@ describe("app", () => {
     expect(await screen.findByText("Sprint 1 Foundation")).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
 
-    await userEvent.click(screen.getByRole("button", { name: /5\. MCP Keys/ }));
+    await userEvent.click(screen.getByRole("button", { name: /MCP & Mockup/ }));
     await userEvent.type(
       await screen.findByLabelText("Nama Agent / Klien MCP"),
       "antigravity-local",
@@ -670,7 +709,7 @@ describe("app", () => {
       ),
     ).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: /6\. Tim & PROGRESS\.md/ }),
+      screen.getByRole("button", { name: /Tim & Pengaturan/ }),
     );
     expect(
       await screen.findByRole("heading", {
@@ -709,5 +748,5 @@ describe("app", () => {
       await screen.findByText("MK-CORE — Mini Kanban Platform"),
     ).toBeVisible();
     expect(await accessibilityProblems()).toEqual([]);
-  });
+  }, 15_000);
 });

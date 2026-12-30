@@ -11,6 +11,8 @@ import {
   TextArea,
   TextField,
 } from "@/components/ui/fields";
+import { DownloadIcon, PlayIcon } from "@/components/ui/icons";
+import { Badge } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
@@ -290,8 +292,9 @@ export function BulkEditDialog({
           </div>
         )}
 
-        <div className="row">
+        <div className="actions">
           <Button
+            size="sm"
             variant="quiet"
             disabled={bulkEdit.isPending}
             onClick={() => {
@@ -301,6 +304,7 @@ export function BulkEditDialog({
             Pratinjau (Dry-Run)
           </Button>
           <Button
+            size="sm"
             disabled={bulkEdit.isPending}
             onClick={() => {
               runBulk(false);
@@ -308,7 +312,7 @@ export function BulkEditDialog({
           >
             {bulkEdit.isPending ? "Menyimpan..." : `Terapkan (${mode})`}
           </Button>
-          <Button variant="quiet" onClick={onClose}>
+          <Button size="sm" variant="quiet" onClick={onClose}>
             Tutup
           </Button>
         </div>
@@ -441,8 +445,9 @@ export function DesignMigrationDialog({
           </div>
         )}
 
-        <div className="row">
+        <div className="actions">
           <Button
+            size="sm"
             variant="quiet"
             disabled={migrate.isPending || newPath.trim().length === 0}
             onClick={() => {
@@ -452,6 +457,7 @@ export function DesignMigrationDialog({
             Pratinjau Konflik (Dry-Run)
           </Button>
           <Button
+            size="sm"
             disabled={migrate.isPending || newPath.trim().length === 0}
             onClick={() => {
               runMigration(false);
@@ -459,7 +465,7 @@ export function DesignMigrationDialog({
           >
             {migrate.isPending ? "Memigrasikan..." : "Terapkan Migrasi Atomik"}
           </Button>
-          <Button variant="quiet" onClick={onClose}>
+          <Button size="sm" variant="quiet" onClick={onClose}>
             Tutup
           </Button>
         </div>
@@ -515,6 +521,7 @@ export function BatchValidatorPanel({
           </p>
         </div>
         <Button
+          size="sm"
           disabled={validate.isPending || selectedCodes.length === 0}
           onClick={() => {
             validate.mutate(
@@ -783,16 +790,21 @@ export function ArtifactApprovalsPanel({
                     </span>
                   )}
                 </div>
-                <div className="row">
-                  <span className="mono">
+                <div className="row-tight">
+                  <Badge
+                    tone={
+                      isApproved ? "success" : isStale ? "danger" : "neutral"
+                    }
+                  >
                     {isApproved
                       ? "APPROVED"
                       : isStale
                         ? "STALE"
                         : "BELUM DISETUJUI"}
-                  </span>
+                  </Badge>
                   {canApprove && !isApproved && (
                     <Button
+                      size="sm"
                       variant="primary"
                       disabled={approve.isPending}
                       onClick={() => {
@@ -910,7 +922,13 @@ export function SafeConfigExportPanel({
             kolom tanpa API key, password, email, atau path lokal mesin.
           </p>
         </div>
-        <Button variant="quiet" disabled={busyExport} onClick={handleExport}>
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={busyExport}
+          onClick={handleExport}
+        >
+          <DownloadIcon size={13} />
           {busyExport ? "Mengekspor..." : "Ekspor JSON Aman"}
         </Button>
       </div>
@@ -930,6 +948,7 @@ export function SafeConfigExportPanel({
           />
           <div className="row">
             <Button
+              size="sm"
               disabled={
                 importCfg.isPending || importJsonText.trim().length === 0
               }
@@ -1013,7 +1032,7 @@ export function ColumnConfigPanel({
         </p>
       </div>
 
-      <div className="stack">
+      <div className="col-config-grid">
         {columns.map((col, idx) => {
           const cardsInCol = workbench.tasks.filter(
             (t) => t.status === col.status,
@@ -1025,6 +1044,7 @@ export function ColumnConfigPanel({
                 <span className="mono">{`${col.status} (${cardsInCol} kartu)`}</span>
                 {canManage && !locked && (
                   <Button
+                    size="sm"
                     variant={col.enabled ? "primary" : "quiet"}
                     onClick={() => {
                       setColumns((prev) =>
@@ -1071,7 +1091,7 @@ export function ColumnConfigPanel({
 
       {canManage && (
         <div className="row">
-          <Button disabled={saveCols.isPending} onClick={handleSave}>
+          <Button size="sm" disabled={saveCols.isPending} onClick={handleSave}>
             {saveCols.isPending
               ? "Menyimpan Kolom..."
               : "Simpan Kolom & Pemetaan"}
@@ -1228,6 +1248,7 @@ export function AutomationEnginePanel({
           />
           <div className="row">
             <Button
+              size="sm"
               disabled={
                 upsertRule.isPending ||
                 ruleName.trim().length === 0 ||
@@ -1262,10 +1283,12 @@ export function AutomationEnginePanel({
         </div>
         <div className="row">
           <Button
+            size="sm"
             variant="quiet"
             disabled={simulate.isPending}
             onClick={handleSimulate}
           >
+            <PlayIcon size={13} />
             {simulate.isPending
               ? "Menjalankan Simulasi..."
               : "Jalankan Simulasi"}
@@ -1307,6 +1330,7 @@ export function AutomationEnginePanel({
                     </div>
                     {canManage && (
                       <Button
+                        size="sm"
                         variant="quiet"
                         disabled={deleteRule.isPending}
                         onClick={() => {

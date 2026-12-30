@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 import type { PageMeta } from "@/core/api/schemas";
 import { Button } from "./button";
+import { ArrowDownIcon, ArrowUpIcon, ChevronsUpDownIcon } from "./icons";
 
 const features = tableFeatures({ rowPaginationFeature, rowSortingFeature });
 type Features = typeof features;
@@ -39,7 +40,6 @@ interface DataTableProps<Row extends object> {
 }
 
 const sortNames = { asc: "ascending", desc: "descending" } as const;
-const sortMarks = { asc: "↑", desc: "↓" } as const;
 
 /** The server sorts and paginates. The table only holds that state. */
 export function DataTable<Row extends object>({
@@ -146,7 +146,13 @@ function HeaderCell<Row extends object>({
         onClick={column.getToggleSortingHandler()}
       >
         {children}
-        <span aria-hidden="true">{direction ? sortMarks[direction] : "↕"}</span>
+        {direction === "asc" ? (
+          <ArrowUpIcon size={13} />
+        ) : direction === "desc" ? (
+          <ArrowDownIcon size={13} />
+        ) : (
+          <ChevronsUpDownIcon size={13} />
+        )}
       </button>
     </th>
   );
@@ -162,6 +168,7 @@ function Pages({ page, onPageChange }: PagesProps) {
     <nav className="row" aria-label="Pages">
       <Button
         variant="quiet"
+        size="sm"
         disabled={!page.hasPrevPage}
         onClick={() => {
           onPageChange(page.page - 1);
@@ -169,11 +176,12 @@ function Pages({ page, onPageChange }: PagesProps) {
       >
         Previous
       </Button>
-      <p>
+      <p className="quiet mono">
         Page {page.page} of {Math.max(page.totalPages, 1)}
       </p>
       <Button
         variant="quiet"
+        size="sm"
         disabled={!page.hasNextPage}
         onClick={() => {
           onPageChange(page.page + 1);

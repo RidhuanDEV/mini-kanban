@@ -4,6 +4,8 @@ import { useServices } from "@/app/services";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import { CopyIcon, DatabaseIcon, PlusIcon } from "@/components/ui/icons";
+import { Badge, EmptyState, SurfaceCard } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import * as schema from "@/core/api/schemas";
@@ -30,6 +32,24 @@ const rlsOptions = [
   { id: "true", name: "RLS Aktif (Wajib Multi-Tenant)" },
   { id: "false", name: "RLS Nonaktif" },
 ] as const;
+
+function methodTone(
+  method: string,
+): "accent" | "success" | "warn" | "danger" | "neutral" {
+  if (method === "GET") {
+    return "accent";
+  }
+  if (method === "POST") {
+    return "success";
+  }
+  if (method === "PATCH" || method === "PUT") {
+    return "warn";
+  }
+  if (method === "DELETE") {
+    return "danger";
+  }
+  return "neutral";
+}
 
 function splitCsv(raw: string): string[] {
   return raw
@@ -659,164 +679,177 @@ export function ErdApiPanel({ workbench }: { workbench: ProjectWorkbench }) {
 
   return (
     <section className="stack" aria-label="Living ERD & API Contracts">
-      <div className="page-header">
-        <div>
-          <h2>Living ERD Visualizer &amp; Kontrak Skema</h2>
-          <p className="quiet">
-            Perubahan kolom atau penghapusan field pada entitas tertaut akan
-            menandai tiket DONE dengan ADR/ERD Drift otomatis.
-          </p>
-        </div>
-        <div className="row">
-          <Button
-            variant={zoom === 75 ? "primary" : "quiet"}
-            onClick={() => {
-              setZoom(75);
-            }}
-          >
-            75%
-          </Button>
-          <Button
-            variant={zoom === 100 ? "primary" : "quiet"}
-            onClick={() => {
-              setZoom(100);
-            }}
-          >
-            100%
-          </Button>
-          <Button
-            variant={zoom === 125 ? "primary" : "quiet"}
-            onClick={() => {
-              setZoom(125);
-            }}
-          >
-            125%
-          </Button>
-          {workbench.erdEntities.length > 0 && (
+      <SurfaceCard
+        title="Living ERD Visualizer & Kontrak Skema"
+        description="Perubahan kolom atau penghapusan field pada entitas tertaut menandai tiket DONE dengan ADR/ERD Drift otomatis."
+        actions={
+          <>
             <Button
+              size="xs"
               variant="quiet"
+              active={zoom === 75}
               onClick={() => {
-                void copyMermaid();
+                setZoom(75);
               }}
             >
-              Salin Mermaid
+              75%
             </Button>
-          )}
-          {canMutate && (
             <Button
+              size="xs"
+              variant="quiet"
+              active={zoom === 100}
               onClick={() => {
-                setErdDialog("new");
+                setZoom(100);
               }}
             >
-              Tambah Entitas ERD
+              100%
             </Button>
-          )}
-        </div>
-      </div>
-
-      {workbench.erdEntities.length === 0 ? (
-        <div className="panel state">
-          <h2>Belum ada entitas ERD terdaftar</h2>
-          <p className="quiet">
-            Tambahkan tabel database atau minta AI agent memanggil{" "}
-            <span className="mono">upsert_erd_entity</span> agar relasi dan
-            dampak perubahan skema terpantau langsung.
-          </p>
-        </div>
-      ) : (
-        <div className="workbench-split">
-          <div className="stack">
-            <ErdCanvas
-              entities={workbench.erdEntities}
-              zoom={zoom}
-              selectedCode={activeEntity?.code ?? null}
-              onSelect={setSelectedCode}
-            />
-            <details className="kanban-archive">
-              <summary className="kanban-archive-summary">
-                <span>Sumber Mermaid erDiagram</span>
-                <span className="mono">{`${workbench.erdEntities.length} entitas`}</span>
-              </summary>
-              <pre className="code-box">{mermaidText}</pre>
-            </details>
-          </div>
-
-          {activeEntity !== null && (
-            <aside className="panel stack" aria-label="Inspektor Entitas ERD">
-              <div className="kanban-col-header">
-                <span className="mono">{`${activeEntity.code} · v${activeEntity.version}`}</span>
-                <span className="mono">
-                  {activeEntity.rlsEnabled ? "RLS ON" : "RLS OFF"}
-                </span>
-              </div>
-              <h2>{activeEntity.tableName}</h2>
-              {activeEntity.descriptionMd.length > 0 && (
-                <p className="quiet">{activeEntity.descriptionMd}</p>
-              )}
-              <dl className="facts">
-                <div>
-                  <dt>Kolom ({activeEntity.columns.length})</dt>
-                  <dd className="mono">
-                    {activeEntity.columns
-                      .map((c) => `${c.name}: ${c.dataType}`)
-                      .join(" | ")}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Index ({activeEntity.indexes.length})</dt>
-                  <dd className="mono">
-                    {activeEntity.indexes.length === 0
-                      ? "Belum ada index tercatat"
-                      : activeEntity.indexes.map((i) => i.name).join(", ")}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Tiket Tertaut ({linkedTasks.length})</dt>
-                  <dd className="mono">
-                    {linkedTasks.length === 0
-                      ? "Belum ada tiket tertaut"
-                      : linkedTasks
-                          .map((t) => `${t.code} (${t.status})`)
-                          .join(", ")}
-                  </dd>
-                </div>
-              </dl>
-              {canMutate && (
-                <Button
-                  variant="quiet"
-                  onClick={() => {
-                    setErdDialog(activeEntity);
-                  }}
-                >
-                  Ubah Skema Entitas
-                </Button>
-              )}
-            </aside>
-          )}
-        </div>
-      )}
-
-      <div className="panel stack">
-        <div className="page-header">
-          <div>
-            <h2>Living API Contracts</h2>
-            <p className="quiet">
-              Tautkan kontrak endpoint ke <span className="mono">FR-*</span> dan{" "}
-              <span className="mono">ERD-*</span> agar kapsul MCP AI agent
-              selalu utuh.
-            </p>
-          </div>
-          {canMutate && (
             <Button
+              size="xs"
+              variant="quiet"
+              active={zoom === 125}
+              onClick={() => {
+                setZoom(125);
+              }}
+            >
+              125%
+            </Button>
+            {workbench.erdEntities.length > 0 && (
+              <Button
+                size="sm"
+                variant="quiet"
+                onClick={() => {
+                  void copyMermaid();
+                }}
+              >
+                <CopyIcon size={13} />
+                Salin Mermaid
+              </Button>
+            )}
+            {canMutate && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setErdDialog("new");
+                }}
+              >
+                <PlusIcon size={14} />
+                Tambah Entitas ERD
+              </Button>
+            )}
+          </>
+        }
+      >
+        {workbench.erdEntities.length === 0 ? (
+          <EmptyState
+            icon={<DatabaseIcon size={18} />}
+            title="Belum ada entitas ERD terdaftar"
+            description="Tambahkan tabel database atau minta AI agent memanggil upsert_erd_entity agar relasi dan dampak skema terpantau langsung."
+          />
+        ) : (
+          <div className="workbench-split">
+            <div className="stack">
+              <ErdCanvas
+                entities={workbench.erdEntities}
+                zoom={zoom}
+                selectedCode={activeEntity?.code ?? null}
+                onSelect={setSelectedCode}
+              />
+              <details className="kanban-archive">
+                <summary className="kanban-archive-summary">
+                  <span>Sumber Mermaid erDiagram</span>
+                  <Badge>{`${workbench.erdEntities.length} entitas`}</Badge>
+                </summary>
+                <pre className="code-box">{mermaidText}</pre>
+              </details>
+            </div>
+
+            {activeEntity !== null && (
+              <aside
+                className="sub-card stack"
+                aria-label="Inspektor Entitas ERD"
+              >
+                <div className="kanban-col-header">
+                  <span className="mono quiet">{`${activeEntity.code} · v${activeEntity.version}`}</span>
+                  <Badge tone={activeEntity.rlsEnabled ? "success" : "warn"}>
+                    {activeEntity.rlsEnabled ? "RLS ON" : "RLS OFF"}
+                  </Badge>
+                </div>
+                <h3>{activeEntity.tableName}</h3>
+                {activeEntity.descriptionMd.length > 0 && (
+                  <p className="quiet">{activeEntity.descriptionMd}</p>
+                )}
+                <div className="stack-xs">
+                  <span className="mono quiet">{`Kolom (${activeEntity.columns.length})`}</span>
+                  <ul className="audit-list">
+                    {activeEntity.columns.map((c) => (
+                      <li key={c.name} className="audit-row">
+                        <span className="mono">{c.name}</span>
+                        <div className="row-tight">
+                          {c.primaryKey && <Badge tone="accent">PK</Badge>}
+                          {c.foreignKey.length > 0 && (
+                            <Badge tone="warn">FK</Badge>
+                          )}
+                          <Badge>{c.dataType}</Badge>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <dl className="facts">
+                  <div>
+                    <dt>Index ({activeEntity.indexes.length})</dt>
+                    <dd className="mono">
+                      {activeEntity.indexes.length === 0
+                        ? "Belum ada index tercatat"
+                        : activeEntity.indexes.map((i) => i.name).join(", ")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Tiket Tertaut ({linkedTasks.length})</dt>
+                    <dd className="mono">
+                      {linkedTasks.length === 0
+                        ? "Belum ada tiket tertaut"
+                        : linkedTasks
+                            .map((t) => `${t.code} (${t.status})`)
+                            .join(", ")}
+                    </dd>
+                  </div>
+                </dl>
+                {canMutate && (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onClick={() => {
+                      setErdDialog(activeEntity);
+                    }}
+                  >
+                    Ubah Skema Entitas
+                  </Button>
+                )}
+              </aside>
+            )}
+          </div>
+        )}
+      </SurfaceCard>
+
+      <SurfaceCard
+        title={`Living API Contracts (${workbench.apiContracts.length})`}
+        description="Tautkan kontrak endpoint ke FR-* dan ERD-* agar kapsul MCP AI agent selalu utuh."
+        actions={
+          canMutate ? (
+            <Button
+              size="sm"
               onClick={() => {
                 setApiDialog("new");
               }}
             >
+              <PlusIcon size={14} />
               Tambah Kontrak API
             </Button>
-          )}
-        </div>
-
+          ) : undefined
+        }
+      >
         {workbench.apiContracts.length === 0 ? (
           <p className="quiet">
             Belum ada kontrak API terdaftar. Gunakan tombol di atas atau MCP
@@ -828,7 +861,7 @@ export function ErdApiPanel({ workbench }: { workbench: ProjectWorkbench }) {
               <thead>
                 <tr>
                   <th>Kode</th>
-                  <th>Method &amp; Path</th>
+                  <th>Endpoint</th>
                   <th>Ringkasan</th>
                   <th>Auth</th>
                   <th>Tautan FR / ERD</th>
@@ -839,9 +872,18 @@ export function ErdApiPanel({ workbench }: { workbench: ProjectWorkbench }) {
                 {workbench.apiContracts.map((item) => (
                   <tr key={item.id}>
                     <td className="mono">{item.code}</td>
-                    <td className="mono">{`${item.method} ${item.path}`}</td>
+                    <td>
+                      <div className="row-tight">
+                        <Badge tone={methodTone(item.method)}>
+                          {item.method}
+                        </Badge>
+                        <span className="mono">{item.path}</span>
+                      </div>
+                    </td>
                     <td>{item.summary}</td>
-                    <td className="mono">{item.authPolicy}</td>
+                    <td>
+                      <Badge>{item.authPolicy}</Badge>
+                    </td>
                     <td className="mono">
                       {[...item.frCodes, ...item.erdCodes].join(", ") || "-"}
                     </td>
@@ -849,6 +891,7 @@ export function ErdApiPanel({ workbench }: { workbench: ProjectWorkbench }) {
                       <td>
                         <div className="actions">
                           <Button
+                            size="sm"
                             variant="quiet"
                             onClick={() => {
                               setApiDialog(item);
@@ -865,7 +908,7 @@ export function ErdApiPanel({ workbench }: { workbench: ProjectWorkbench }) {
             </table>
           </div>
         )}
-      </div>
+      </SurfaceCard>
 
       {erdDialog !== null && (
         <UpsertErdDialog

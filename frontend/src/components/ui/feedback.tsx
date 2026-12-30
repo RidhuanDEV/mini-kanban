@@ -1,6 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { Notices } from "@/core/notices";
 import { Button } from "./button";
+import { CloseIcon } from "./icons";
 
 interface MessageProps {
   tone: "success" | "danger";
@@ -22,6 +23,7 @@ export function Message({ tone, children }: MessageProps) {
 export function Loading({ label }: { label: string }) {
   return (
     <div className="state" role="status">
+      <span className="spinner" aria-hidden="true" />
       <p className="quiet">{label}</p>
     </div>
   );
@@ -36,7 +38,7 @@ export function Failure({ message, onRetry }: FailureProps) {
   return (
     <div className="state" role="alert">
       <p>{message}</p>
-      <Button variant="quiet" onClick={onRetry}>
+      <Button variant="quiet" size="sm" onClick={onRetry}>
         Try again
       </Button>
     </div>
@@ -61,7 +63,7 @@ export function Toasts({ notices }: { notices: Notices }) {
               notices.dismiss(id);
             }}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </div>
       ))}

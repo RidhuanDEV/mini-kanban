@@ -9,6 +9,7 @@ import { Button } from "./button";
 import { Message } from "./feedback";
 import {
   ChoiceList,
+  DatePickerField,
   SelectField,
   TextArea,
   TextField,
@@ -71,6 +72,16 @@ function Select(props: SelectProps) {
   return <SelectField {...props} {...useTextField()} />;
 }
 
+interface DateProps {
+  label: string;
+  placeholder?: string | undefined;
+  hint?: string | undefined;
+}
+
+function DateInput(props: DateProps) {
+  return <DatePickerField {...props} {...useTextField()} />;
+}
+
 function Choices(props: { label: string; options: readonly Option[] }) {
   const field = useFieldContext<string[]>();
   return (
@@ -116,13 +127,13 @@ function Frame({ submit, failure, onCancel, children }: FrameProps) {
       )}
       <div className="actions">
         {onCancel !== undefined && (
-          <Button variant="quiet" onClick={onCancel}>
+          <Button variant="quiet" size="sm" onClick={onCancel}>
             Cancel
           </Button>
         )}
         <form.Subscribe selector={(state) => state.isSubmitting}>
           {(isSubmitting) => (
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" size="sm" disabled={isSubmitting}>
               {submit}
             </Button>
           )}
@@ -135,6 +146,12 @@ function Frame({ submit, failure, onCancel, children }: FrameProps) {
 export const { useAppForm } = createFormHook({
   fieldContext,
   formContext,
-  fieldComponents: { Text, LongText, Select, Choices },
+  fieldComponents: {
+    Text,
+    LongText,
+    Select,
+    Date: DateInput,
+    Choices,
+  },
   formComponents: { Frame },
 });

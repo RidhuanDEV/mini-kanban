@@ -6,6 +6,8 @@ import { DeleteDialog, NameDialog } from "@/components/item-dialogs";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { columnsFor, DataTable } from "@/components/ui/data-table";
+import { PlusIcon } from "@/components/ui/icons";
+import { Badge } from "@/components/ui/primitives";
 import { endpoints, PERMISSIONS } from "@/core/api/endpoints";
 import { listAll } from "@/core/api/queries";
 import { roleName, type Role } from "@/core/api/schemas";
@@ -38,14 +40,19 @@ export function RolesPage() {
   };
 
   return (
-    <div className="stack">
+    <div className="page-container stack">
       <header className="page-header">
-        <h1>Roles</h1>
+        <div className="stack-sm">
+          <h1>Roles</h1>
+          <p className="quiet">Atur peran sistem dan izin terkait.</p>
+        </div>
         <Button
+          size="sm"
           onClick={() => {
             setOpen({ kind: "new" });
           }}
         >
+          <PlusIcon size={14} />
           Add role
         </Button>
       </header>
@@ -103,11 +110,28 @@ export function RolesPage() {
 
 function roleColumns(canGrant: boolean, onOpen: (open: Open) => void) {
   return column.columns([
-    column.accessor("name", { header: "Name", enableSorting: false }),
+    column.accessor("name", {
+      header: "Name",
+      enableSorting: false,
+      cell: ({ getValue }) => <Badge tone="accent">{getValue()}</Badge>,
+    }),
     column.accessor((role) => grantNames(role), {
       id: "permissions",
       header: "Permissions",
       enableSorting: false,
+      cell: ({ row: { original: role } }) => {
+        const names = role.permissions.map((p) => p.name).sort();
+        if (names.length === 0) {
+          return <span className="quiet">None</span>;
+        }
+        return (
+          <div className="row-tight">
+            {names.map((name) => (
+              <Badge key={name}>{name}</Badge>
+            ))}
+          </div>
+        );
+      },
     }),
     column.display({
       id: "actions",
@@ -117,6 +141,7 @@ function roleColumns(canGrant: boolean, onOpen: (open: Open) => void) {
           {canGrant && (
             <Button
               variant="quiet"
+              size="sm"
               aria-label={`Permissions of ${role.name}`}
               onClick={() => {
                 onOpen({ kind: "grants", role });
@@ -127,6 +152,7 @@ function roleColumns(canGrant: boolean, onOpen: (open: Open) => void) {
           )}
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Rename ${role.name}`}
             onClick={() => {
               onOpen({ kind: "rename", role });
@@ -136,6 +162,7 @@ function roleColumns(canGrant: boolean, onOpen: (open: Open) => void) {
           </Button>
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Delete ${role.name}`}
             onClick={() => {
               onOpen({ kind: "delete", role });

@@ -6,10 +6,42 @@ import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import { AlertIcon, DocIcon, PlusIcon } from "@/components/ui/icons";
+import {
+  Badge,
+  EmptyState,
+  StatTile,
+  SurfaceCard,
+} from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
 import type { ADR, ProjectWorkbench, SpecDocument } from "@/core/api/schemas";
+
+function adrStatusTone(
+  status: string,
+): "success" | "warn" | "neutral" | "danger" {
+  if (status === "ACCEPTED") {
+    return "success";
+  }
+  if (status === "PROPOSED" || status === "DRAFT") {
+    return "warn";
+  }
+  if (status === "REJECTED") {
+    return "danger";
+  }
+  return "neutral";
+}
+
+function priorityTone(priority: string): "danger" | "warn" | "neutral" {
+  if (priority === "P0") {
+    return "danger";
+  }
+  if (priority === "P1") {
+    return "warn";
+  }
+  return "neutral";
+}
 
 function EditDocumentDialog({
   projectId,
@@ -61,6 +93,8 @@ function EditDocumentDialog({
   return (
     <Dialog
       title={`Edit ${doc.docType} (v${doc.currentVersion})`}
+      subtitle={`slug:${doc.slug}`}
+      size="lg"
       onClose={onClose}
     >
       <form.AppForm>
@@ -161,7 +195,11 @@ function CreateAdrDialog({
   });
 
   return (
-    <Dialog title="Ajukan Keputusan Arsitektur (ADR)" onClose={onClose}>
+    <Dialog
+      title="Ajukan Keputusan Arsitektur (ADR)"
+      size="lg"
+      onClose={onClose}
+    >
       <form.AppForm>
         <form.Frame
           submit="Ajukan ADR (PROPOSED)"
@@ -201,28 +239,30 @@ function CreateAdrDialog({
           >
             {(field) => <field.LongText label="Konteks & Masalah" />}
           </form.AppField>
-          <form.AppField
-            name="optionA"
-            validators={{
-              onDynamic: ({ value }) =>
-                value.trim().length === 0
-                  ? { message: "Masukkan minimal 2 opsi perbandingan" }
-                  : undefined,
-            }}
-          >
-            {(field) => <field.Text label="Ringkasan Opsi A (Ditolak)" />}
-          </form.AppField>
-          <form.AppField
-            name="optionB"
-            validators={{
-              onDynamic: ({ value }) =>
-                value.trim().length === 0
-                  ? { message: "Masukkan ringkasan opsi terpilih" }
-                  : undefined,
-            }}
-          >
-            {(field) => <field.Text label="Ringkasan Opsi B (Dipilih)" />}
-          </form.AppField>
+          <div className="two-col">
+            <form.AppField
+              name="optionA"
+              validators={{
+                onDynamic: ({ value }) =>
+                  value.trim().length === 0
+                    ? { message: "Masukkan minimal 2 opsi perbandingan" }
+                    : undefined,
+              }}
+            >
+              {(field) => <field.Text label="Ringkasan Opsi A (Ditolak)" />}
+            </form.AppField>
+            <form.AppField
+              name="optionB"
+              validators={{
+                onDynamic: ({ value }) =>
+                  value.trim().length === 0
+                    ? { message: "Masukkan ringkasan opsi terpilih" }
+                    : undefined,
+              }}
+            >
+              {(field) => <field.Text label="Ringkasan Opsi B (Dipilih)" />}
+            </form.AppField>
+          </div>
           <form.AppField
             name="decisionMd"
             validators={{
@@ -269,10 +309,13 @@ function BlastRadiusPreview({
     <QueryView query={query} loading="Menghitung blast radius perubahan ADR...">
       {({ data }) => (
         <div className="banner-warn">
-          <div className="stack">
-            <p className="mono">
-              {`Pratinjau Dampak: ${data.newAdrCode} menggantikan ${data.oldAdrCode}`}
-            </p>
+          <div className="stack-xs">
+            <div className="row-tight">
+              <AlertIcon size={14} />
+              <span className="mono">
+                {`Pratinjau Dampak: ${data.newAdrCode} menggantikan ${data.oldAdrCode}`}
+              </span>
+            </div>
             <p>
               {`Akan menerbitkan ${data.refactorToSpawn} tiket REFACTOR langsung ke BACKLOG dan menahan ${data.wipToBlock} tiket IN_PROGRESS.`}
             </p>
@@ -288,14 +331,25 @@ function BlastRadiusPreview({
 
 export function AdrSpecPanel({ workbench }: { workbench: ProjectWorkbench }) {
   const { notices } = useServices();
+  const canMutate = workbench.viewerRole !== "VIEWER";
   const [editingDoc, setEditingDoc] = useState<SpecDocument | null>(null);
   const [creatingAdr, setCreatingAdr] = useState(false);
+  const [selectedSlug, setSelectedSlug] = useState<string>(
+    workbench.documents[0]?.slug ?? "",
+  );
   const acceptAdr = useAction(endpoints.projects.acceptAdr);
   const addReq = useAction(endpoints.projects.upsertRequirement);
 
   const acceptedAdrs = workbench.adrs.filter(
     (item) => item.status === "ACCEPTED",
   );
+  const proposedCount = workbench.adrs.filter(
+    (item) => item.status === "PROPOSED" || item.status === "DRAFT",
+  ).length;
+  const activeDoc =
+    workbench.documents.find((doc) => doc.slug === selectedSlug) ??
+    workbench.documents[0] ??
+    null;
 
   const reqForm = useAppForm({
     defaultValues: {
@@ -353,119 +407,258 @@ export function AdrSpecPanel({ workbench }: { workbench: ProjectWorkbench }) {
 
   return (
     <section className="stack" aria-label="Living Spec dan ADR">
+      <div className="metrics-grid">
+        <StatTile
+          label="Dokumen Hulu"
+          value={workbench.documents.length}
+          meta="Living PRD, SRS & Overview"
+        />
+        <StatTile
+          label="Node Requirement"
+          value={workbench.requirements.length}
+          meta="Terhubung ke RTM & kartu"
+        />
+        <StatTile
+          label="ADR Aktif (ACCEPTED)"
+          value={acceptedAdrs.length}
+          meta="Disuntikkan ke kapsul MCP"
+          tone="accent"
+        />
+        <StatTile
+          label="Menunggu Persetujuan"
+          value={proposedCount}
+          meta="PROPOSED / DRAFT"
+          tone={proposedCount > 0 ? "warn" : "neutral"}
+        />
+      </div>
+
       <div className="two-col">
-        <div className="panel stack">
-          <div className="page-header">
-            <h2>Dokumen Hulu (Living PRD & SRS)</h2>
-          </div>
-          {workbench.documents.map((doc) => (
-            <article key={doc.id} className="kanban-card">
-              <div className="kanban-col-header">
-                <span className="mono">{`${doc.docType} · slug:${doc.slug}`}</span>
-                <span className="mono">{`v${doc.currentVersion}`}</span>
-              </div>
-              <h2>{doc.title}</h2>
-              <pre className="code-box">{doc.contentMd}</pre>
-              <div className="row">
+        <div className="stack">
+          <SurfaceCard
+            title="Dokumen Hulu (Living PRD & SRS)"
+            description="Pilih dokumen untuk membaca revisi terbaru atau perbarui isi Markdown berversi."
+            actions={
+              activeDoc !== null && canMutate ? (
                 <Button
                   variant="quiet"
+                  size="sm"
                   onClick={() => {
-                    setEditingDoc(doc);
+                    setEditingDoc(activeDoc);
                   }}
                 >
-                  {`Edit ${doc.docType}`}
+                  {`Edit ${activeDoc.docType}`}
                 </Button>
-              </div>
-            </article>
-          ))}
-
-          <h2>Tambah Node Kebutuhan SRS (FR-*)</h2>
-          <reqForm.AppForm>
-            <reqForm.Frame submit="Simpan Node FR" failure={addReq.error}>
-              <reqForm.AppField name="code">
-                {(field) => (
-                  <field.Text label="Kode FR" hint="Format wajib: FR-MOD-001" />
-                )}
-              </reqForm.AppField>
-              <reqForm.AppField
-                name="title"
-                validators={{
-                  onDynamic: ({ value }) =>
-                    value.trim().length === 0
-                      ? { message: "Masukkan judul kebutuhan" }
-                      : undefined,
-                }}
-              >
-                {(field) => <field.Text label="Judul Kebutuhan" />}
-              </reqForm.AppField>
-              <reqForm.AppField
-                name="gherkinAc"
-                validators={{
-                  onDynamic: ({ value }) =>
-                    value.trim().length === 0
-                      ? { message: "Masukkan Given/When/Then Gherkin" }
-                      : undefined,
-                }}
-              >
-                {(field) => (
-                  <field.LongText label="Kriteria Penerimaan Gherkin" />
-                )}
-              </reqForm.AppField>
-            </reqForm.Frame>
-          </reqForm.AppForm>
-        </div>
-
-        <div className="panel stack">
-          <div className="page-header">
-            <h2>Keputusan Arsitektur (ADR) & Blast Radius</h2>
-            <Button
-              onClick={() => {
-                setCreatingAdr(true);
-              }}
-            >
-              Ajukan ADR Baru
-            </Button>
-          </div>
-          {workbench.adrs.length === 0 ? (
-            <p className="quiet">
-              Belum ada ADR. Ajukan ADR pertama agar AI agent mengikuti aturan
-              arsitektur terverifikasi.
-            </p>
-          ) : (
-            workbench.adrs.map((item) => (
-              <article key={item.id} className="kanban-card">
-                <div className="kanban-col-header">
-                  <span className="mono">{`${item.code} · v${item.version}`}</span>
-                  <span className="mono">{item.status}</span>
-                </div>
-                <h2>{item.title}</h2>
-                <p className="quiet">{item.decisionMd}</p>
-                {item.status !== "ACCEPTED" &&
-                  item.status !== "SUPERSEDED" &&
-                  item.supersedesAdrId.length > 0 && (
-                    <BlastRadiusPreview
-                      projectId={workbench.project.id}
-                      item={item}
-                    />
-                  )}
-                {(item.status === "PROPOSED" || item.status === "DRAFT") && (
-                  <div className="row">
+              ) : undefined
+            }
+          >
+            {workbench.documents.length === 0 ? (
+              <p className="quiet">Belum ada dokumen PRD/SRS terdaftar.</p>
+            ) : (
+              <div className="stack-sm">
+                <div
+                  className="row-tight"
+                  role="region"
+                  aria-label="Pilih Dokumen"
+                >
+                  {workbench.documents.map((doc) => (
                     <Button
-                      disabled={acceptAdr.isPending}
+                      key={doc.id}
+                      size="xs"
+                      variant="quiet"
+                      active={activeDoc?.id === doc.id}
                       onClick={() => {
-                        handleAccept(item);
+                        setSelectedSlug(doc.slug);
                       }}
                     >
-                      {item.supersedesAdrId.length > 0
-                        ? "Setujui & Terbitkan Refactor"
-                        : "Setujui ADR (ACCEPT)"}
+                      {`${doc.docType} · v${doc.currentVersion}`}
                     </Button>
-                  </div>
+                  ))}
+                </div>
+                {activeDoc !== null && (
+                  <article className="sub-card">
+                    <div className="kanban-col-header">
+                      <h3>{activeDoc.title}</h3>
+                      <Badge tone="accent">{`${activeDoc.docType} · v${activeDoc.currentVersion}`}</Badge>
+                    </div>
+                    <pre className="code-box doc-preview-box">
+                      {activeDoc.contentMd}
+                    </pre>
+                  </article>
                 )}
-              </article>
-            ))
-          )}
+              </div>
+            )}
+          </SurfaceCard>
+
+          <SurfaceCard
+            title={`Node Kebutuhan SRS (${workbench.requirements.length})`}
+            description="Kebutuhan terstruktur FR-* dengan kriteria Gherkin yang memetakan cakupan RTM."
+          >
+            {workbench.requirements.length > 0 && (
+              <div className="stack-sm">
+                {workbench.requirements.map((req) => (
+                  <article key={req.id} className="sub-card">
+                    <div className="kanban-col-header">
+                      <span className="mono">{req.code}</span>
+                      <div className="row-tight">
+                        <Badge tone={priorityTone(req.priority)}>
+                          {req.priority}
+                        </Badge>
+                        <Badge>{`v${req.version}`}</Badge>
+                      </div>
+                    </div>
+                    <h3>{req.title}</h3>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {canMutate && (
+              <details
+                className="kanban-archive"
+                open={workbench.requirements.length === 0}
+              >
+                <summary className="kanban-archive-summary">
+                  <span>Tambah Node Kebutuhan SRS (FR-*)</span>
+                  <span className="mono quiet">Form FR-*</span>
+                </summary>
+                <div style={{ marginTop: "0.75rem" }}>
+                  <reqForm.AppForm>
+                    <reqForm.Frame
+                      submit="Simpan Node FR"
+                      failure={addReq.error}
+                    >
+                      <div className="two-col">
+                        <reqForm.AppField name="code">
+                          {(field) => (
+                            <field.Text
+                              label="Kode FR"
+                              hint="Format wajib: FR-MOD-001"
+                            />
+                          )}
+                        </reqForm.AppField>
+                        <reqForm.AppField name="priority">
+                          {(field) => (
+                            <field.Select
+                              label="Prioritas"
+                              placeholder="Pilih prioritas"
+                              options={[
+                                { id: "P0", name: "P0 (Must-Have)" },
+                                { id: "P1", name: "P1 (Should-Have)" },
+                                { id: "P2", name: "P2 (Nice-to-Have)" },
+                              ]}
+                            />
+                          )}
+                        </reqForm.AppField>
+                      </div>
+                      <reqForm.AppField
+                        name="title"
+                        validators={{
+                          onDynamic: ({ value }) =>
+                            value.trim().length === 0
+                              ? { message: "Masukkan judul kebutuhan" }
+                              : undefined,
+                        }}
+                      >
+                        {(field) => <field.Text label="Judul Kebutuhan" />}
+                      </reqForm.AppField>
+                      <reqForm.AppField
+                        name="gherkinAc"
+                        validators={{
+                          onDynamic: ({ value }) =>
+                            value.trim().length === 0
+                              ? { message: "Masukkan Given/When/Then Gherkin" }
+                              : undefined,
+                        }}
+                      >
+                        {(field) => (
+                          <field.LongText label="Kriteria Penerimaan Gherkin" />
+                        )}
+                      </reqForm.AppField>
+                    </reqForm.Frame>
+                  </reqForm.AppForm>
+                </div>
+              </details>
+            )}
+          </SurfaceCard>
         </div>
+
+        <SurfaceCard
+          title="Keputusan Arsitektur (ADR) & Blast Radius"
+          description="ADR berstatus ACCEPTED disuntikkan ke kapsul MCP; ADR pengganti otomatis menerbitkan tiket REFACTOR."
+          actions={
+            canMutate ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCreatingAdr(true);
+                }}
+              >
+                <PlusIcon size={14} />
+                Ajukan ADR Baru
+              </Button>
+            ) : undefined
+          }
+        >
+          {workbench.adrs.length === 0 ? (
+            <EmptyState
+              icon={<DocIcon size={18} />}
+              title="Belum ada ADR terdaftar"
+              description="Ajukan keputusan arsitektur pertama agar AI agent selalu patuh pada invariant teknis proyek."
+              action={
+                canMutate ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setCreatingAdr(true);
+                    }}
+                  >
+                    <PlusIcon size={14} />
+                    Ajukan ADR Pertama
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="stack-sm">
+              {workbench.adrs.map((item) => (
+                <article key={item.id} className="sub-card">
+                  <div className="kanban-col-header">
+                    <span className="mono quiet">{`${item.code} · v${item.version}`}</span>
+                    <Badge tone={adrStatusTone(item.status)}>
+                      {item.status}
+                    </Badge>
+                  </div>
+                  <h3>{item.title}</h3>
+                  <p className="quiet">{item.decisionMd}</p>
+                  {item.status !== "ACCEPTED" &&
+                    item.status !== "SUPERSEDED" &&
+                    item.supersedesAdrId.length > 0 && (
+                      <BlastRadiusPreview
+                        projectId={workbench.project.id}
+                        item={item}
+                      />
+                    )}
+                  {canMutate &&
+                    (item.status === "PROPOSED" || item.status === "DRAFT") && (
+                      <div className="row-tight">
+                        <Button
+                          size="sm"
+                          disabled={acceptAdr.isPending}
+                          onClick={() => {
+                            handleAccept(item);
+                          }}
+                        >
+                          {item.supersedesAdrId.length > 0
+                            ? "Setujui & Terbitkan Refactor"
+                            : "Setujui ADR (ACCEPT)"}
+                        </Button>
+                      </div>
+                    )}
+                </article>
+              ))}
+            </div>
+          )}
+        </SurfaceCard>
       </div>
 
       {editingDoc !== null && (

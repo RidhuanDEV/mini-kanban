@@ -7,6 +7,8 @@ import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { columnsFor, DataTable } from "@/components/ui/data-table";
 import { settled, useAppForm } from "@/components/ui/form";
+import { PlusIcon } from "@/components/ui/icons";
+import { Badge } from "@/components/ui/primitives";
 import { endpoints, PERMISSIONS } from "@/core/api/endpoints";
 import { queryFor } from "@/core/api/queries";
 import type { User, UserListQuery } from "@/core/api/schemas";
@@ -56,15 +58,20 @@ export function UsersPage({ state, onStateChange }: UsersPageProps) {
   };
 
   return (
-    <div className="stack">
+    <div className="page-container stack">
       <header className="page-header">
-        <h1>Users</h1>
+        <div className="stack-sm">
+          <h1>Users</h1>
+          <p className="quiet">Kelola akun anggota dan penetapan peran.</p>
+        </div>
         {canChooseRole && (
           <Button
+            size="sm"
             onClick={() => {
               setOpen({ kind: "new" });
             }}
           >
+            <PlusIcon size={14} />
             Add user
           </Button>
         )}
@@ -137,6 +144,7 @@ function userColumns(ownId: string, onOpen: (open: Open) => void) {
       id: "role",
       header: "Role",
       enableSorting: false,
+      cell: ({ getValue }) => <Badge tone="accent">{getValue()}</Badge>,
     }),
     column.display({
       id: "actions",
@@ -145,6 +153,7 @@ function userColumns(ownId: string, onOpen: (open: Open) => void) {
         <div className="actions">
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Edit ${user.email}`}
             onClick={() => {
               onOpen({ kind: "edit", user });
@@ -154,6 +163,7 @@ function userColumns(ownId: string, onOpen: (open: Open) => void) {
           </Button>
           <Button
             variant="quiet"
+            size="sm"
             aria-label={`Delete ${user.email}`}
             disabled={user.id === ownId}
             onClick={() => {

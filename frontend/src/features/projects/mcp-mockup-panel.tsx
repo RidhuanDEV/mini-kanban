@@ -3,6 +3,7 @@ import { useAction } from "@/app/queries";
 import { useServices } from "@/app/services";
 import { Button } from "@/components/ui/button";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import { Badge, SurfaceCard } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import * as schema from "@/core/api/schemas";
@@ -165,12 +166,10 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
       )}
 
       <div className="two-col">
-        <div className="panel stack">
-          <h2>Scoped API Keys untuk AI Agent (/api/mcp)</h2>
-          <p className="quiet">
-            Parameter <span className="mono">projectId</span> dikunci di server
-            dari hash kunci ini sehingga AI agent tidak dapat berpindah proyek.
-          </p>
+        <SurfaceCard
+          title="Scoped API Keys untuk AI Agent (/api/mcp)"
+          description="Parameter projectId dikunci di server dari hash kunci ini sehingga AI agent tidak dapat berpindah proyek."
+        >
           <keyForm.AppForm>
             <keyForm.Frame
               submit="Buat Scoped API Key"
@@ -211,59 +210,70 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
             </keyForm.Frame>
           </keyForm.AppForm>
 
-          <h2>Kunci Terdaftar</h2>
+          <h3>{`Kunci Terdaftar (${workbench.apiKeys.length})`}</h3>
           {workbench.apiKeys.length === 0 ? (
             <p className="quiet">Belum ada API Key MCP pada proyek ini.</p>
           ) : (
-            workbench.apiKeys.map((key) => (
-              <article key={key.id} className="kanban-card">
-                <div className="kanban-col-header">
-                  <span className="mono">{`${key.keyPrefix} · ${key.name}`}</span>
-                  <span className="mono">
-                    {key.revokedAt !== undefined ? "REVOKED" : "ACTIVE"}
-                  </span>
-                </div>
-                <p className="mono">{`Scopes: ${key.scopes.join(", ")}`}</p>
-                {key.revokedAt === undefined && (
-                  <div className="row">
-                    <Button
-                      variant="danger"
-                      disabled={revokeKey.isPending}
-                      onClick={() => {
-                        revokeKey.mutate(
-                          {
-                            params: {
-                              id: workbench.project.id,
-                              keyId: key.id,
-                            },
-                          },
-                          {
-                            onSuccess: () => {
-                              notices.success(
-                                `Kunci ${key.keyPrefix} dicabut instan.`,
-                              );
-                            },
-                            onError: (err) => {
-                              notices.danger(describeError(err));
-                            },
-                          },
-                        );
-                      }}
+            <div className="stack-sm">
+              {workbench.apiKeys.map((key) => (
+                <article key={key.id} className="sub-card">
+                  <div className="kanban-col-header">
+                    <span className="mono">{`${key.keyPrefix} · ${key.name}`}</span>
+                    <Badge
+                      tone={key.revokedAt !== undefined ? "danger" : "success"}
                     >
-                      Cabut Kunci
-                    </Button>
+                      {key.revokedAt !== undefined ? "REVOKED" : "ACTIVE"}
+                    </Badge>
                   </div>
-                )}
-              </article>
-            ))
+                  <div className="row-tight">
+                    {key.scopes.map((scope) => (
+                      <Badge key={scope}>{scope}</Badge>
+                    ))}
+                  </div>
+                  {key.revokedAt === undefined && (
+                    <div className="row">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={revokeKey.isPending}
+                        onClick={() => {
+                          revokeKey.mutate(
+                            {
+                              params: {
+                                id: workbench.project.id,
+                                keyId: key.id,
+                              },
+                            },
+                            {
+                              onSuccess: () => {
+                                notices.success(
+                                  `Kunci ${key.keyPrefix} dicabut instan.`,
+                                );
+                              },
+                              onError: (err) => {
+                                notices.danger(describeError(err));
+                              },
+                            },
+                          );
+                        }}
+                      >
+                        Cabut Kunci
+                      </Button>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
           )}
-        </div>
+        </SurfaceCard>
 
-        <div className="panel stack">
-          <div className="kanban-col-header">
-            <h2>Kontrak Mockup FigCraft Lokal (Tanpa Cloud Blob)</h2>
-            {canEdit && workbench.mockups.length > 0 && (
+        <SurfaceCard
+          title="Kontrak Mockup FigCraft Lokal (Tanpa Cloud Blob)"
+          description="Simpan path file .figcraft lokal dan ID node sehingga AI agent langsung membacanya lewat MCP figcraft."
+          actions={
+            canEdit && workbench.mockups.length > 0 ? (
               <Button
+                size="sm"
                 variant="quiet"
                 onClick={() => {
                   setMigrationOpen(true);
@@ -271,98 +281,121 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
               >
                 Migrasi Tautan FigCraft
               </Button>
-            )}
-          </div>
-          <p className="quiet">
-            Simpan path file <span className="mono">.figcraft</span> lokal dan
-            ID node sehingga AI agent langsung membacanya lewat MCP{" "}
-            <span className="mono">figcraft</span>.
-          </p>
-          <mockupForm.AppForm>
-            <mockupForm.Frame
-              submit="Simpan Kontrak Mockup"
-              failure={saveMockup.error}
-            >
-              <mockupForm.AppField name="code">
-                {(field) => <field.Text label="Kode Mockup (MOCK-001)" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField
-                name="title"
-                validators={{
-                  onDynamic: ({ value }) =>
-                    value.trim().length === 0
-                      ? { message: "Masukkan nama layar mockup" }
-                      : undefined,
-                }}
-              >
-                {(field) => <field.Text label="Nama Layar" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField name="figcraftPath">
-                {(field) => <field.Text label="Path File .figcraft Lokal" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField name="figcraftPage">
-                {(field) => <field.Text label="Nama Halaman FigCraft" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField name="figcraftNodeId">
-                {(field) => <field.Text label="ID Frame / Node FigCraft" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField name="defaultState">
-                {(field) => <field.Text label="Kontrak State Default" />}
-              </mockupForm.AppField>
-              <mockupForm.AppField name="errorState">
-                {(field) => <field.Text label="Kontrak State Error" />}
-              </mockupForm.AppField>
-            </mockupForm.Frame>
-          </mockupForm.AppForm>
+            ) : undefined
+          }
+        >
+          {workbench.mockups.length > 0 && (
+            <div className="stack-sm">
+              {workbench.mockups.map((mk) => {
+                const isArchived = mk.lifecycleStatus === "ARCHIVED";
+                return (
+                  <article key={mk.id} className="sub-card">
+                    <div className="kanban-col-header">
+                      <div className="row-tight">
+                        <span className="mono">{`${mk.code} · v${mk.version}`}</span>
+                        <Badge tone={isArchived ? "neutral" : "success"}>
+                          {mk.lifecycleStatus}
+                        </Badge>
+                      </div>
+                      <Badge tone="accent">{mk.figcraftUri}</Badge>
+                    </div>
+                    <h3>{mk.title}</h3>
+                    <p className="mono quiet">{mk.figcraftPath}</p>
+                    {canEdit && (
+                      <div className="row">
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          disabled={setLifecycle.isPending}
+                          onClick={() => {
+                            setLifecycle.mutate(
+                              {
+                                params: {
+                                  id: workbench.project.id,
+                                  code: mk.code,
+                                },
+                                body: {
+                                  lifecycleStatus: isArchived
+                                    ? "ACTIVE"
+                                    : "ARCHIVED",
+                                },
+                              },
+                              {
+                                onSuccess: (reply) => {
+                                  notices.success(
+                                    `${reply.data.code} berstatus ${reply.data.lifecycleStatus}.`,
+                                  );
+                                },
+                                onError: (err) => {
+                                  notices.danger(describeError(err));
+                                },
+                              },
+                            );
+                          }}
+                        >
+                          {isArchived ? "Aktifkan Kembali" : "Arsipkan Mockup"}
+                        </Button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
 
-          {workbench.mockups.map((mk) => {
-            const isArchived = mk.lifecycleStatus === "ARCHIVED";
-            return (
-              <article key={mk.id} className="kanban-card">
-                <div className="kanban-col-header">
-                  <span className="mono">{`${mk.code} · v${mk.version} · ${mk.lifecycleStatus}`}</span>
-                  <span className="mono">{mk.figcraftUri}</span>
-                </div>
-                <h2>{mk.title}</h2>
-                <p className="mono">{mk.figcraftPath}</p>
-                {canEdit && (
-                  <div className="row">
-                    <Button
-                      variant="quiet"
-                      disabled={setLifecycle.isPending}
-                      onClick={() => {
-                        setLifecycle.mutate(
-                          {
-                            params: {
-                              id: workbench.project.id,
-                              code: mk.code,
-                            },
-                            body: {
-                              lifecycleStatus: isArchived
-                                ? "ACTIVE"
-                                : "ARCHIVED",
-                            },
-                          },
-                          {
-                            onSuccess: (reply) => {
-                              notices.success(
-                                `${reply.data.code} berstatus ${reply.data.lifecycleStatus}.`,
-                              );
-                            },
-                            onError: (err) => {
-                              notices.danger(describeError(err));
-                            },
-                          },
-                        );
-                      }}
-                    >
-                      {isArchived ? "Aktifkan Kembali" : "Arsipkan Mockup"}
-                    </Button>
+          <details
+            className="kanban-archive"
+            open={workbench.mockups.length === 0}
+          >
+            <summary className="kanban-archive-summary">
+              <span>Tambah / Perbarui Kontrak Mockup FigCraft</span>
+              <span className="mono quiet">Form MOCK-*</span>
+            </summary>
+            <div style={{ marginTop: "0.75rem" }}>
+              <mockupForm.AppForm>
+                <mockupForm.Frame
+                  submit="Simpan Kontrak Mockup"
+                  failure={saveMockup.error}
+                >
+                  <div className="two-col">
+                    <mockupForm.AppField name="code">
+                      {(field) => <field.Text label="Kode Mockup (MOCK-001)" />}
+                    </mockupForm.AppField>
+                    <mockupForm.AppField name="figcraftNodeId">
+                      {(field) => (
+                        <field.Text label="ID Frame / Node FigCraft" />
+                      )}
+                    </mockupForm.AppField>
                   </div>
-                )}
-              </article>
-            );
-          })}
+                  <mockupForm.AppField
+                    name="title"
+                    validators={{
+                      onDynamic: ({ value }) =>
+                        value.trim().length === 0
+                          ? { message: "Masukkan nama layar mockup" }
+                          : undefined,
+                    }}
+                  >
+                    {(field) => <field.Text label="Nama Layar" />}
+                  </mockupForm.AppField>
+                  <mockupForm.AppField name="figcraftPath">
+                    {(field) => (
+                      <field.Text label="Path File .figcraft Lokal" />
+                    )}
+                  </mockupForm.AppField>
+                  <mockupForm.AppField name="figcraftPage">
+                    {(field) => <field.Text label="Nama Halaman FigCraft" />}
+                  </mockupForm.AppField>
+                  <mockupForm.AppField name="defaultState">
+                    {(field) => <field.Text label="Kontrak State Default" />}
+                  </mockupForm.AppField>
+                  <mockupForm.AppField name="errorState">
+                    {(field) => <field.Text label="Kontrak State Error" />}
+                  </mockupForm.AppField>
+                </mockupForm.Frame>
+              </mockupForm.AppForm>
+            </div>
+          </details>
 
           {migrationOpen && (
             <DesignMigrationDialog
@@ -373,17 +406,26 @@ export function McpMockupPanel({ workbench }: { workbench: ProjectWorkbench }) {
             />
           )}
 
-          <h2>Log Audit Mutasi AI Agent</h2>
+          <h3>Log Audit Mutasi AI Agent</h3>
           {workbench.auditLogs.length === 0 ? (
             <p className="quiet">Belum ada aktivitas mutasi tercatat.</p>
           ) : (
-            workbench.auditLogs.slice(0, 8).map((entry) => (
-              <p key={entry.id} className="mono">
-                {`${entry.actorLabel} · ${entry.actionOrTool}(${entry.entityCode}) -> ${entry.outcomeStatus}`}
-              </p>
-            ))
+            <ul className="audit-list">
+              {workbench.auditLogs.slice(0, 8).map((entry) => (
+                <li key={entry.id} className="audit-row">
+                  <span className="mono">{`${entry.actorLabel} · ${entry.actionOrTool}(${entry.entityCode})`}</span>
+                  <Badge
+                    tone={
+                      entry.outcomeStatus === "SUCCESS" ? "success" : "warn"
+                    }
+                  >
+                    {entry.outcomeStatus}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </SurfaceCard>
       </div>
     </section>
   );

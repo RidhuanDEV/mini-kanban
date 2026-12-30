@@ -8,6 +8,14 @@ import { Dialog } from "@/components/ui/dialog";
 import { Message } from "@/components/ui/feedback";
 import { SelectField, TextArea, TextField } from "@/components/ui/fields";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import {
+  AlertIcon,
+  CheckSquareIcon,
+  CpuIcon,
+  DocIcon,
+  MoveIcon,
+  SquareIcon,
+} from "@/components/ui/icons";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
@@ -357,7 +365,7 @@ export function CreateTaskDialog({
   });
 
   return (
-    <Dialog title="Buat Tiket Kanban" onClose={onClose}>
+    <Dialog title="Buat Tiket Kanban" size="lg" onClose={onClose}>
       <form.AppForm>
         <form.Frame
           submit="Simpan Tiket"
@@ -375,109 +383,108 @@ export function CreateTaskDialog({
           >
             {(field) => <field.Text label="Judul Tiket" />}
           </form.AppField>
-          <form.AppField name="descriptionMd">
-            {(field) => <field.LongText label="Deskripsi Tugas (Markdown)" />}
-          </form.AppField>
-          <form.AppField name="taskType">
-            {(field) => (
-              <field.Select
-                label="Tipe Tiket"
-                placeholder="Pilih tipe"
-                options={taskTypeOptions}
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="priority">
-            {(field) => (
-              <field.Select
-                label="Prioritas"
-                placeholder="Pilih prioritas"
-                options={priorityOptions}
-              />
-            )}
-          </form.AppField>
-          {memberOptions.length > 0 && (
-            <form.AppField name="assigneeUserId">
+
+          <div className="two-col">
+            <form.AppField name="taskType">
               {(field) => (
                 <field.Select
-                  label="Assignee (Anggota Proyek)"
-                  placeholder="Belum di-assign"
-                  options={memberOptions}
+                  label="Tipe Tiket"
+                  placeholder="Pilih tipe"
+                  options={taskTypeOptions}
                 />
               )}
             </form.AppField>
-          )}
-          <form.AppField name="assigneeLabel">
-            {(field) => (
-              <field.Text
-                label="Label Git Teammate (opsional)"
-                hint="Dipakai jika anggota belum login ke web ini"
-              />
+            <form.AppField name="priority">
+              {(field) => (
+                <field.Select
+                  label="Prioritas"
+                  placeholder="Pilih prioritas"
+                  options={priorityOptions}
+                />
+              )}
+            </form.AppField>
+          </div>
+
+          <div className="two-col">
+            <form.AppField name="storyPoints">
+              {(field) => (
+                <field.Text
+                  label="Story Points (0-100)"
+                  hint="Fibonacci: 1, 2, 3, 5, 8"
+                />
+              )}
+            </form.AppField>
+            {memberOptions.length > 0 ? (
+              <form.AppField name="assigneeUserId">
+                {(field) => (
+                  <field.Select
+                    label="Assignee (Anggota Proyek)"
+                    placeholder="Belum di-assign"
+                    options={memberOptions}
+                  />
+                )}
+              </form.AppField>
+            ) : (
+              <form.AppField name="assigneeLabel">
+                {(field) => (
+                  <field.Text
+                    label="Label Git Teammate (opsional)"
+                    hint="Jika anggota belum login ke web ini"
+                  />
+                )}
+              </form.AppField>
             )}
+          </div>
+
+          {(epicOptions.length > 0 || sprintOptions.length > 0) && (
+            <div className="two-col">
+              {epicOptions.length > 0 && (
+                <form.AppField name="epicCode">
+                  {(field) => (
+                    <field.Select
+                      label="Epic (opsional)"
+                      placeholder="Tanpa Epic"
+                      options={epicOptions}
+                    />
+                  )}
+                </form.AppField>
+              )}
+              {sprintOptions.length > 0 && (
+                <form.AppField name="sprintCode">
+                  {(field) => (
+                    <field.Select
+                      label="Sprint (opsional)"
+                      placeholder="Product Backlog"
+                      options={sprintOptions}
+                    />
+                  )}
+                </form.AppField>
+              )}
+            </div>
+          )}
+
+          <form.AppField name="descriptionMd">
+            {(field) => <field.LongText label="Deskripsi Tugas (Markdown)" />}
           </form.AppField>
           <form.AppField name="acceptanceCriteriaMd">
             {(field) => (
               <field.LongText label="Kriteria Penerimaan (Gherkin / DoR)" />
             )}
           </form.AppField>
-          <form.AppField name="frCsv">
-            {(field) => (
-              <field.Text
-                label="Tautan FR (pisahkan koma)"
-                hint="Contoh: FR-AUTH-001"
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="adrCsv">
-            {(field) => (
-              <field.Text
-                label="Tautan ADR Aktif (pisahkan koma)"
-                hint="Contoh: ADR-001"
-              />
-            )}
-          </form.AppField>
-          {epicOptions.length > 0 && (
-            <form.AppField name="epicCode">
-              {(field) => (
-                <field.Select
-                  label="Epic (opsional)"
-                  placeholder="Tanpa Epic"
-                  options={epicOptions}
-                />
-              )}
-            </form.AppField>
-          )}
-          {sprintOptions.length > 0 && (
-            <form.AppField name="sprintCode">
-              {(field) => (
-                <field.Select
-                  label="Sprint (opsional)"
-                  placeholder="Product Backlog"
-                  options={sprintOptions}
-                />
-              )}
-            </form.AppField>
-          )}
-          <form.AppField name="storyPoints">
-            {(field) => (
-              <field.Text
-                label="Story Points (0-100)"
-                hint="Fibonacci: 1, 2, 3, 5, 8"
-              />
-            )}
-          </form.AppField>
+
           <form.AppField name="labelsCsv">
             {(field) => (
-              <div className="stack">
+              <div className="stack-sm">
                 {customLabels.length > 0 && (
                   <div
-                    className="row"
+                    className="row-tight"
                     role="region"
                     aria-label="Pilih label proyek"
                   >
                     {customLabels.map((lbl) => (
                       <Button
                         key={lbl}
+                        size="xs"
                         variant={
                           hasLabel(field.state.value, lbl) ? "primary" : "quiet"
                         }
@@ -499,33 +506,67 @@ export function CreateTaskDialog({
               </div>
             )}
           </form.AppField>
-          <form.AppField name="dependsCsv">
-            {(field) => (
-              <field.Text
-                label="Depends On (pisahkan koma)"
-                hint="Contoh: TASK-1, TASK-2"
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="erdCsv">
-            {(field) => (
-              <field.Text
-                label="Tautan ERD (pisahkan koma)"
-                hint="Contoh: ERD-USERS"
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="apiCsv">
-            {(field) => (
-              <field.Text
-                label="Tautan Kontrak API (pisahkan koma)"
-                hint="Contoh: API-AUTH-LOGIN"
-              />
-            )}
-          </form.AppField>
+
+          <div className="two-col">
+            <form.AppField name="frCsv">
+              {(field) => (
+                <field.Text
+                  label="Tautan FR (pisahkan koma)"
+                  hint="Contoh: FR-AUTH-001"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="adrCsv">
+              {(field) => (
+                <field.Text
+                  label="Tautan ADR Aktif (pisahkan koma)"
+                  hint="Contoh: ADR-001"
+                />
+              )}
+            </form.AppField>
+          </div>
+
+          <div className="two-col">
+            <form.AppField name="erdCsv">
+              {(field) => (
+                <field.Text
+                  label="Tautan ERD (pisahkan koma)"
+                  hint="Contoh: ERD-USERS"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="apiCsv">
+              {(field) => (
+                <field.Text
+                  label="Tautan Kontrak API (pisahkan koma)"
+                  hint="Contoh: API-AUTH-LOGIN"
+                />
+              )}
+            </form.AppField>
+          </div>
+
+          <div className="two-col">
+            <form.AppField name="mockupCsv">
+              {(field) => (
+                <field.Text
+                  label="Tautan Mockup FigCraft (pisahkan koma)"
+                  hint="Contoh: MOCK-001"
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="dependsCsv">
+              {(field) => (
+                <field.Text
+                  label="Depends On (pisahkan koma)"
+                  hint="Contoh: TASK-1, TASK-2"
+                />
+              )}
+            </form.AppField>
+          </div>
+
           <form.AppField name="dodText">
             {(field) => (
-              <div className="stack">
+              <div className="stack-sm">
                 <field.LongText label="Definition of Done (1 checklist per baris; wajib selesai sebelum DONE)" />
                 <p className="quiet">
                   {defaultDodTemplate.length > 0
@@ -533,14 +574,6 @@ export function CreateTaskDialog({
                     : "Tambahkan daftar periksa verifikasi bila diperlukan."}
                 </p>
               </div>
-            )}
-          </form.AppField>
-          <form.AppField name="mockupCsv">
-            {(field) => (
-              <field.Text
-                label="Tautan Mockup FigCraft (pisahkan koma)"
-                hint="Contoh: MOCK-001"
-              />
             )}
           </form.AppField>
         </form.Frame>
@@ -729,34 +762,39 @@ export function MoveTaskDialog({
     (transition.error === null ? undefined : describeError(transition.error));
 
   return (
-    <Dialog title={`Pindahkan ${item.code}`} onClose={onClose}>
+    <Dialog
+      title={`Pindahkan ${item.code}`}
+      subtitle={`${item.title} · ${item.status} · v${item.version}`}
+      onClose={onClose}
+    >
       <div className="stack">
-        <p className="quiet">{`${item.title} · Status saat ini: ${item.status} · v${item.version}`}</p>
         {failureText !== undefined && (
           <Message tone="danger">{failureText}</Message>
         )}
-        <SelectField
-          label="Status Tujuan (bebas pilih kolom atau arsip)"
-          placeholder="Pilih status tujuan"
-          value={targetStatus}
-          options={ALL_STATUS_OPTIONS}
-          onValueChange={(next) => {
-            const parsed = parseTaskStatus(next);
-            setTargetStatus(parsed);
-            setAnchorCode("");
-            idemKeyRef.current = makeIdempotencyKey(`move-${item.code}`);
-          }}
-        />
-        <SelectField
-          label="Posisi di Kolom Tujuan"
-          placeholder="Pilih posisi"
-          value={placementMode}
-          options={placementModeOptions}
-          onValueChange={(next) => {
-            setPlacementMode(parsePlacementMode(next));
-            idemKeyRef.current = makeIdempotencyKey(`move-${item.code}`);
-          }}
-        />
+        <div className="two-col">
+          <SelectField
+            label="Status Tujuan (bebas pilih kolom atau arsip)"
+            placeholder="Pilih status tujuan"
+            value={targetStatus}
+            options={ALL_STATUS_OPTIONS}
+            onValueChange={(next) => {
+              const parsed = parseTaskStatus(next);
+              setTargetStatus(parsed);
+              setAnchorCode("");
+              idemKeyRef.current = makeIdempotencyKey(`move-${item.code}`);
+            }}
+          />
+          <SelectField
+            label="Posisi di Kolom Tujuan"
+            placeholder="Pilih posisi"
+            value={placementMode}
+            options={placementModeOptions}
+            onValueChange={(next) => {
+              setPlacementMode(parsePlacementMode(next));
+              idemKeyRef.current = makeIdempotencyKey(`move-${item.code}`);
+            }}
+          />
+        </div>
         {(placementMode === "before" || placementMode === "after") && (
           <SelectField
             label="Kartu Acuan"
@@ -805,12 +843,20 @@ export function MoveTaskDialog({
 
         {(targetStatus === "IN_REVIEW" || targetStatus === "DONE") && (
           <div className="stack">
-            <TextField
-              label="Reviewer (opsional)"
-              value={reviewerLabel}
-              hint="Contoh: lead-dev@example.com"
-              onValueChange={setReviewerLabel}
-            />
+            <div className="two-col">
+              <TextField
+                label="Reviewer (opsional)"
+                value={reviewerLabel}
+                hint="Contoh: lead-dev@example.com"
+                onValueChange={setReviewerLabel}
+              />
+              <TextField
+                label="Git Commit SHA (opsional)"
+                value={gitCommitSha}
+                hint="7-40 karakter hex commit"
+                onValueChange={setGitCommitSha}
+              />
+            </div>
             <TextArea
               label="File Kode / Artefak Nyata yang Disentuh (wajib, 1 per baris atau koma)"
               value={touchedFilesText}
@@ -823,25 +869,130 @@ export function MoveTaskDialog({
               hint="Sebutkan perintah uji/cek yang benar-benar dijalankan dan hasilnya."
               onValueChange={setVerificationSummary}
             />
-            <TextField
-              label="Git Commit SHA (opsional)"
-              value={gitCommitSha}
-              hint="7-40 karakter hex commit"
-              onValueChange={setGitCommitSha}
-            />
           </div>
         )}
 
         <div className="actions">
-          <Button variant="quiet" onClick={onClose}>
+          <Button variant="quiet" size="sm" onClick={onClose}>
             Batal
           </Button>
-          <Button disabled={transition.isPending} onClick={submitMove}>
+          <Button
+            size="sm"
+            disabled={transition.isPending}
+            onClick={submitMove}
+          >
             {transition.isPending ? "Menyimpan..." : "Simpan Perpindahan"}
           </Button>
         </div>
       </div>
     </Dialog>
+  );
+}
+
+function TaskCapsuleSection({
+  projectId,
+  taskCode,
+}: {
+  projectId: string;
+  taskCode: string;
+}) {
+  const { api } = useServices();
+  const query = useQuery(
+    queryFor(api, endpoints.projects.capsule, {
+      params: { id: projectId, taskId: taskCode },
+    }),
+  );
+
+  return (
+    <div className="stack" aria-label="Compiled MCP Capsule">
+      <QueryView query={query} loading="Mengompilasi kapsul konteks MCP...">
+        {({ data }) => (
+          <div className="stack">
+            <div className="kanban-col-header">
+              <span className="mono">{`${data.task.code} · v${data.task.version}`}</span>
+              <span className="sp-pill">{`${data.payloadBytes} B / 32768 B`}</span>
+            </div>
+            <p className="quiet">
+              Kapsul ini dikirim ke AI agent saat memanggil{" "}
+              <span className="mono">claim_and_get_task_capsule</span>. ADR
+              usang otomatis disaring keluar.
+            </p>
+            <dl className="facts">
+              <div>
+                <dt>ADR Aktif yang Wajib Dipatuhi (ACCEPTED)</dt>
+                <dd className="mono">
+                  {data.activeAdrs.length === 0
+                    ? "Belum ada ADR tertaut"
+                    : data.activeAdrs
+                        .map((item) => `${item.code}: ${item.title}`)
+                        .join(" | ")}
+                </dd>
+              </div>
+              <div>
+                <dt>ADR Usang yang Disaring Keluar (SUPERSEDED)</dt>
+                <dd className="mono">
+                  {data.excludedSupersededAdrs.length === 0
+                    ? "Tidak ada"
+                    : data.excludedSupersededAdrs.join(", ")}
+                </dd>
+              </div>
+              <div>
+                <dt>Mockup FigCraft Lokal</dt>
+                <dd className="mono">
+                  {data.mockups.length === 0
+                    ? "Tidak ada mockup tertaut"
+                    : data.mockups
+                        .map(
+                          (mk) =>
+                            `${mk.code} (${mk.figcraftUri.length > 0 ? mk.figcraftUri : mk.figcraftPath})`,
+                        )
+                        .join(" | ")}
+                </dd>
+              </div>
+              <div>
+                <dt>Entitas ERD Tertaut</dt>
+                <dd className="mono">
+                  {data.erdEntities.length === 0
+                    ? "Tidak ada ERD tertaut"
+                    : data.erdEntities
+                        .map((ent) => `${ent.code} (${ent.tableName})`)
+                        .join(" | ")}
+                </dd>
+              </div>
+              <div>
+                <dt>Kontrak API Tertaut</dt>
+                <dd className="mono">
+                  {data.apiContracts.length === 0
+                    ? "Tidak ada kontrak API tertaut"
+                    : data.apiContracts
+                        .map(
+                          (apiItem) =>
+                            `${apiItem.code}: ${apiItem.method} ${apiItem.path}`,
+                        )
+                        .join(" | ")}
+                </dd>
+              </div>
+              {data.blockedByDependencies.length > 0 && (
+                <div>
+                  <dt>Terblokir Dependensi</dt>
+                  <dd className="field-error">
+                    {data.blockedByDependencies.join(", ")}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>File Kode Terdampak / Receipt</dt>
+                <dd className="mono">
+                  {data.task.touchedFiles.length === 0
+                    ? "Belum ada receipt file"
+                    : data.task.touchedFiles.join(", ")}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </QueryView>
+    </div>
   );
 }
 
@@ -893,7 +1044,6 @@ function TaskCommentsSection({
 
   return (
     <div className="stack">
-      <h3 className="mono">Komentar &amp; Catatan Review</h3>
       <QueryView query={commentsQuery} loading="Memuat komentar...">
         {({ data: comments }) =>
           comments.length === 0 ? (
@@ -919,7 +1069,7 @@ function TaskCommentsSection({
         }
       </QueryView>
       {canMutate && (
-        <div className="stack">
+        <div className="stack-sm">
           <SelectField
             label="Jenis Catatan"
             placeholder="Pilih jenis"
@@ -938,6 +1088,7 @@ function TaskCommentsSection({
           <div className="actions">
             <Button
               variant="quiet"
+              size="sm"
               disabled={addComment.isPending || bodyMd.trim().length === 0}
               onClick={handleAdd}
             >
@@ -1087,33 +1238,43 @@ function TaskEditForm({
         >
           {(field) => <field.Text label="Judul Tiket" />}
         </form.AppField>
-        <form.AppField name="status">
-          {(field) => (
-            <field.Select
-              label="Status Tiket (dapat diatur ke status mana pun)"
-              placeholder="Pilih status"
-              options={ALL_STATUS_OPTIONS}
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="taskType">
-          {(field) => (
-            <field.Select
-              label="Tipe Tiket"
-              placeholder="Pilih tipe"
-              options={taskTypeOptions}
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="priority">
-          {(field) => (
-            <field.Select
-              label="Prioritas"
-              placeholder="Pilih prioritas"
-              options={priorityOptions}
-            />
-          )}
-        </form.AppField>
+
+        <div className="two-col">
+          <form.AppField name="status">
+            {(field) => (
+              <field.Select
+                label="Status Tiket (dapat diatur ke status mana pun)"
+                placeholder="Pilih status"
+                options={ALL_STATUS_OPTIONS}
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="storyPoints">
+            {(field) => <field.Text label="Story Points (0-100)" />}
+          </form.AppField>
+        </div>
+
+        <div className="two-col">
+          <form.AppField name="taskType">
+            {(field) => (
+              <field.Select
+                label="Tipe Tiket"
+                placeholder="Pilih tipe"
+                options={taskTypeOptions}
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="priority">
+            {(field) => (
+              <field.Select
+                label="Prioritas"
+                placeholder="Pilih prioritas"
+                options={priorityOptions}
+              />
+            )}
+          </form.AppField>
+        </div>
+
         <form.AppField name="descriptionMd">
           {(field) => <field.LongText label="Deskripsi Tugas (Markdown)" />}
         </form.AppField>
@@ -1122,113 +1283,20 @@ function TaskEditForm({
             <field.LongText label="Kriteria Penerimaan (Gherkin / DoR)" />
           )}
         </form.AppField>
-        <form.AppField name="dependsCsv">
-          {(field) => (
-            <field.Text
-              label="Dependensi DAG / Depends On (pisahkan koma)"
-              hint="Kosongkan untuk melepas semua dependensi; siklus otomatis ditolak"
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="frCsv">
-          {(field) => (
-            <field.Text
-              label="Tautan FR (pisahkan koma)"
-              hint="Contoh: FR-AUTH-001 (kosongkan untuk melepas)"
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="adrCsv">
-          {(field) => (
-            <field.Text
-              label="Tautan ADR Aktif (pisahkan koma)"
-              hint="Contoh: ADR-001 (ADR SUPERSEDED ditolak)"
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="mockupCsv">
-          {(field) => (
-            <field.Text
-              label="Tautan Mockup FigCraft (pisahkan koma)"
-              hint="Contoh: MOCK-001"
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="erdCsv">
-          {(field) => (
-            <field.Text
-              label="Tautan ERD (pisahkan koma)"
-              hint="Contoh: ERD-USERS"
-            />
-          )}
-        </form.AppField>
-        <form.AppField name="apiCsv">
-          {(field) => (
-            <field.Text
-              label="Tautan Kontrak API (pisahkan koma)"
-              hint="Contoh: API-AUTH-LOGIN"
-            />
-          )}
-        </form.AppField>
-        {memberOptions.length > 0 && (
-          <form.AppField name="assigneeUserId">
-            {(field) => (
-              <field.Select
-                label="Assignee (Anggota Proyek)"
-                placeholder="Belum di-assign"
-                options={memberOptions}
-              />
-            )}
-          </form.AppField>
-        )}
-        <form.AppField name="assigneeLabel">
-          {(field) => <field.Text label="Label Assignee / Git Teammate" />}
-        </form.AppField>
-        <form.AppField name="reviewerLabel">
-          {(field) => (
-            <field.Text
-              label="Reviewer (opsional)"
-              hint="Peninjau untuk kolom IN_REVIEW"
-            />
-          )}
-        </form.AppField>
-        {epicOptions.length > 0 && (
-          <form.AppField name="epicCode">
-            {(field) => (
-              <field.Select
-                label="Epic"
-                placeholder="Tanpa Epic"
-                options={epicOptions}
-              />
-            )}
-          </form.AppField>
-        )}
-        {sprintOptions.length > 0 && (
-          <form.AppField name="sprintCode">
-            {(field) => (
-              <field.Select
-                label="Sprint"
-                placeholder="Product Backlog"
-                options={sprintOptions}
-              />
-            )}
-          </form.AppField>
-        )}
-        <form.AppField name="storyPoints">
-          {(field) => <field.Text label="Story Points (0-100)" />}
-        </form.AppField>
+
         <form.AppField name="labelsCsv">
           {(field) => (
-            <div className="stack">
+            <div className="stack-sm">
               {customLabels.length > 0 && (
                 <div
-                  className="row"
+                  className="row-tight"
                   role="region"
                   aria-label="Pilih label proyek"
                 >
                   {customLabels.map((lbl) => (
                     <Button
                       key={lbl}
+                      size="xs"
                       variant={
                         hasLabel(field.state.value, lbl) ? "primary" : "quiet"
                       }
@@ -1250,6 +1318,116 @@ function TaskEditForm({
             </div>
           )}
         </form.AppField>
+
+        <div className="two-col">
+          {memberOptions.length > 0 && (
+            <form.AppField name="assigneeUserId">
+              {(field) => (
+                <field.Select
+                  label="Assignee (Anggota Proyek)"
+                  placeholder="Belum di-assign"
+                  options={memberOptions}
+                />
+              )}
+            </form.AppField>
+          )}
+          <form.AppField name="assigneeLabel">
+            {(field) => <field.Text label="Label Assignee / Git Teammate" />}
+          </form.AppField>
+        </div>
+
+        <div className="two-col">
+          <form.AppField name="reviewerLabel">
+            {(field) => (
+              <field.Text
+                label="Reviewer (opsional)"
+                hint="Peninjau untuk kolom IN_REVIEW"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="dependsCsv">
+            {(field) => (
+              <field.Text
+                label="Dependensi DAG / Depends On (pisahkan koma)"
+                hint="Kosongkan untuk melepas; siklus otomatis ditolak"
+              />
+            )}
+          </form.AppField>
+        </div>
+
+        {(epicOptions.length > 0 || sprintOptions.length > 0) && (
+          <div className="two-col">
+            {epicOptions.length > 0 && (
+              <form.AppField name="epicCode">
+                {(field) => (
+                  <field.Select
+                    label="Epic"
+                    placeholder="Tanpa Epic"
+                    options={epicOptions}
+                  />
+                )}
+              </form.AppField>
+            )}
+            {sprintOptions.length > 0 && (
+              <form.AppField name="sprintCode">
+                {(field) => (
+                  <field.Select
+                    label="Sprint"
+                    placeholder="Product Backlog"
+                    options={sprintOptions}
+                  />
+                )}
+              </form.AppField>
+            )}
+          </div>
+        )}
+
+        <div className="two-col">
+          <form.AppField name="frCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan FR (pisahkan koma)"
+                hint="Contoh: FR-AUTH-001"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="adrCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan ADR Aktif (pisahkan koma)"
+                hint="Contoh: ADR-001"
+              />
+            )}
+          </form.AppField>
+        </div>
+
+        <div className="two-col">
+          <form.AppField name="erdCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan ERD (pisahkan koma)"
+                hint="Contoh: ERD-USERS"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="apiCsv">
+            {(field) => (
+              <field.Text
+                label="Tautan Kontrak API (pisahkan koma)"
+                hint="Contoh: API-AUTH-LOGIN"
+              />
+            )}
+          </form.AppField>
+        </div>
+
+        <form.AppField name="mockupCsv">
+          {(field) => (
+            <field.Text
+              label="Tautan Mockup FigCraft (pisahkan koma)"
+              hint="Contoh: MOCK-001"
+            />
+          )}
+        </form.AppField>
         <form.AppField name="blockedReason">
           {(field) => (
             <field.Text label="Alasan BLOCKED (wajib jika status diubah ke BLOCKED)" />
@@ -1265,6 +1443,8 @@ function TaskEditForm({
   );
 }
 
+type DetailTab = "overview" | "comments" | "capsule";
+
 export function TaskDetailDialog({
   projectId,
   item,
@@ -1273,8 +1453,9 @@ export function TaskDetailDialog({
   epics,
   sprints,
   customLabels,
+  initialTab = "overview",
   onOpenMove,
-  onInspectCapsule,
+  onQuickStatus,
   onClose,
 }: {
   projectId: string;
@@ -1284,13 +1465,15 @@ export function TaskDetailDialog({
   epics: readonly Epic[];
   sprints: readonly Sprint[];
   customLabels: readonly string[];
+  initialTab?: DetailTab;
   onOpenMove: (presetStatus?: TaskStatus) => void;
-  onInspectCapsule: () => void;
+  onQuickStatus: (next: TaskStatus) => void;
   onClose: () => void;
 }) {
   const { notices } = useServices();
   const transition = useAction(endpoints.projects.transitionTask);
   const [editing, setEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const dodDone = item.dodChecklist.filter((c) => c.done).length;
   const dodTotal = item.dodChecklist.length;
   const specChain = [
@@ -1303,7 +1486,7 @@ export function TaskDetailDialog({
   const agileMeta = [
     item.epicCode,
     item.sprintCode,
-    item.storyPoints > 0 ? `${item.storyPoints} pts` : "",
+    item.storyPoints > 0 ? `${item.storyPoints} SP` : "",
   ]
     .filter((v) => v.length > 0)
     .join(" · ");
@@ -1332,7 +1515,12 @@ export function TaskDetailDialog({
   }
 
   return (
-    <Dialog title={`${item.code} · ${item.title}`} onClose={onClose}>
+    <Dialog
+      title={`${item.code} · ${item.title}`}
+      subtitle={`${item.taskType} · ${item.priority} · ${item.status} · v${item.version}`}
+      size="lg"
+      onClose={onClose}
+    >
       {editing ? (
         <TaskEditForm
           projectId={projectId}
@@ -1350,225 +1538,310 @@ export function TaskDetailDialog({
         />
       ) : (
         <div className="stack">
-          <div className="kanban-col-header">
-            <span className="mono">{`${item.taskType} · ${item.priority} · ${item.status}`}</span>
-            <span className="mono">{`v${item.version} · pos ${item.position}`}</span>
+          <div
+            className="workbench-tabs"
+            role="region"
+            aria-label="Tab Detail Tiket"
+          >
+            <Button
+              variant="tab"
+              active={activeTab === "overview"}
+              onClick={() => {
+                setActiveTab("overview");
+              }}
+            >
+              <DocIcon size={14} />
+              <span>Ringkasan &amp; DoD</span>
+            </Button>
+            <Button
+              variant="tab"
+              active={activeTab === "comments"}
+              onClick={() => {
+                setActiveTab("comments");
+              }}
+            >
+              <span>Komentar</span>
+            </Button>
+            <Button
+              variant="tab"
+              active={activeTab === "capsule"}
+              onClick={() => {
+                setActiveTab("capsule");
+              }}
+            >
+              <CpuIcon size={14} />
+              <span>Kapsul MCP</span>
+            </Button>
           </div>
 
-          <dl className="facts">
-            <div>
-              <dt>Deskripsi (descriptionMd)</dt>
-              <dd>
-                {item.descriptionMd.trim().length > 0
-                  ? item.descriptionMd
-                  : "Belum ada deskripsi."}
-              </dd>
-            </div>
-            <div>
-              <dt>Kriteria Penerimaan / Gherkin (acceptanceCriteriaMd)</dt>
-              <dd className="mono">
-                {item.acceptanceCriteriaMd.trim().length > 0
-                  ? item.acceptanceCriteriaMd
-                  : "Belum ada kriteria penerimaan."}
-              </dd>
-            </div>
-            <div>
-              <dt>Label</dt>
-              <dd className="mono">
-                {item.labels.length > 0
-                  ? item.labels.join(", ")
-                  : "Belum ada label."}
-              </dd>
-            </div>
-            <div>
-              <dt>Meta Agile, Assignee &amp; Reviewer</dt>
-              <dd className="mono">
-                {[
-                  agileMeta,
-                  item.assigneeLabel.length > 0
-                    ? `PIC: ${item.assigneeLabel}`
-                    : "Belum di-assign",
-                  item.reviewerLabel.length > 0
-                    ? `Reviewer: ${item.reviewerLabel}`
-                    : "",
-                  item.claimedByAgent.length > 0
-                    ? `Lease: ${item.claimedByAgent}`
-                    : "",
-                ]
-                  .filter((v) => v.length > 0)
-                  .join(" · ")}
-              </dd>
-            </div>
-            <div>
-              <dt>Dependensi DAG (dependsOnCodes)</dt>
-              <dd className="mono">
-                {item.dependsOnCodes.length > 0
-                  ? item.dependsOnCodes.join(", ")
-                  : "Tidak ada dependensi."}
-              </dd>
-            </div>
-            {item.blockedReason.length > 0 && (
-              <div>
-                <dt>Alasan BLOCKED</dt>
-                <dd className="field-error">{item.blockedReason}</dd>
-              </div>
-            )}
-            {item.driftStatus !== "CLEAN" && (
-              <div>
-                <dt>Status Drift</dt>
-                <dd className="mono">{item.driftStatus}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Rantai Spesifikasi</dt>
-              <dd className="mono">
-                {specChain.length === 0
-                  ? "Belum ada tautan spec."
-                  : specChain.join(" · ")}
-              </dd>
-            </div>
-            <div>
-              <dt>Waktu Siklus &amp; Buka Ulang</dt>
-              <dd className="mono">
-                {[
-                  item.startedAt !== undefined && item.startedAt.length > 0
-                    ? `Mulai: ${item.startedAt}`
-                    : "",
-                  item.completedAt !== undefined && item.completedAt.length > 0
-                    ? `Selesai: ${item.completedAt}`
-                    : "",
-                  item.reopenCount > 0
-                    ? `Dibuka ulang: ${item.reopenCount}x`
-                    : "",
-                  item.leaseExpiresAt !== undefined &&
-                  item.leaseExpiresAt.length > 0
-                    ? `Lease s/d: ${item.leaseExpiresAt}`
-                    : "",
-                ]
-                  .filter((v) => v.length > 0)
-                  .join(" · ") || "Belum dimulai"}
-              </dd>
-            </div>
-          </dl>
-
-          {dodTotal > 0 && (
+          {activeTab === "overview" && (
             <div className="stack">
-              <span className="mono">{`Definition of Done: ${dodDone}/${dodTotal}`}</span>
-              <ul className="dod-list">
-                {item.dodChecklist.map((entry) => (
-                  <li key={entry.id} className="dod-item">
+              {canMutate && (
+                <div
+                  className="row-tight"
+                  role="region"
+                  aria-label="Aksi alur kartu"
+                >
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      onOpenMove();
+                    }}
+                  >
+                    <MoveIcon size={13} />
+                    Pindahkan Status / Urutan
+                  </Button>
+                  {item.status === "BACKLOG" && (
                     <Button
-                      variant={entry.done ? "primary" : "quiet"}
-                      disabled={!canMutate || transition.isPending}
+                      variant="quiet"
+                      size="sm"
+                      disabled={transition.isPending}
                       onClick={() => {
-                        const nextDod = item.dodChecklist.map((c) =>
-                          c.id === entry.id ? { ...c, done: !c.done } : c,
-                        );
-                        transition.mutate(
-                          {
-                            params: { id: projectId, taskId: item.code },
-                            body: {
-                              status: parseTaskStatus(item.status),
-                              expectedVersion: item.version,
-                              dodChecklist: nextDod,
-                            },
-                          },
-                          {
-                            onError: (err) => {
-                              notices.danger(describeError(err));
-                            },
-                          },
-                        );
+                        onQuickStatus("READY");
                       }}
                     >
-                      {`${entry.done ? "[x]" : "[ ]"} ${entry.label}`}
+                      Siapkan READY
                     </Button>
-                  </li>
-                ))}
-              </ul>
+                  )}
+                  {item.status === "READY" && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      disabled={transition.isPending}
+                      onClick={() => {
+                        onQuickStatus("IN_PROGRESS");
+                      }}
+                    >
+                      Mulai WIP
+                    </Button>
+                  )}
+                  {item.status === "IN_PROGRESS" && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      disabled={transition.isPending}
+                      onClick={() => {
+                        onQuickStatus("IN_REVIEW");
+                      }}
+                    >
+                      Kirim Review
+                    </Button>
+                  )}
+                  {item.status === "IN_REVIEW" && (
+                    <Button
+                      size="sm"
+                      disabled={transition.isPending}
+                      onClick={() => {
+                        onQuickStatus("DONE");
+                      }}
+                    >
+                      Tandai DONE
+                    </Button>
+                  )}
+                  {item.status !== "BLOCKED" && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      onClick={() => {
+                        onOpenMove("BLOCKED");
+                      }}
+                    >
+                      <AlertIcon size={13} />
+                      Tandai BLOCKED
+                    </Button>
+                  )}
+                  {item.status === "IN_REVIEW" && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      onClick={() => {
+                        onOpenMove("IN_PROGRESS");
+                      }}
+                    >
+                      Minta Revisi
+                    </Button>
+                  )}
+                  {item.claimedByAgent.length > 0 && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      disabled={transition.isPending}
+                      onClick={releaseLease}
+                    >
+                      Lepas Lease
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <dl className="facts facts-two-col">
+                <div className="facts-full">
+                  <dt>Deskripsi (descriptionMd)</dt>
+                  <dd>
+                    {item.descriptionMd.trim().length > 0
+                      ? item.descriptionMd
+                      : "Belum ada deskripsi."}
+                  </dd>
+                </div>
+                <div className="facts-full">
+                  <dt>Kriteria Penerimaan / Gherkin (acceptanceCriteriaMd)</dt>
+                  <dd className="mono">
+                    {item.acceptanceCriteriaMd.trim().length > 0
+                      ? item.acceptanceCriteriaMd
+                      : "Belum ada kriteria penerimaan."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Meta Agile, Assignee &amp; Reviewer</dt>
+                  <dd className="mono">
+                    {[
+                      agileMeta,
+                      item.assigneeLabel.length > 0
+                        ? `PIC: ${item.assigneeLabel}`
+                        : "Belum di-assign",
+                      item.reviewerLabel.length > 0
+                        ? `Reviewer: ${item.reviewerLabel}`
+                        : "",
+                      item.claimedByAgent.length > 0
+                        ? `Lease: ${item.claimedByAgent}`
+                        : "",
+                    ]
+                      .filter((v) => v.length > 0)
+                      .join(" · ")}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Label</dt>
+                  <dd className="mono">
+                    {item.labels.length > 0
+                      ? item.labels.join(", ")
+                      : "Belum ada label."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Dependensi DAG (dependsOnCodes)</dt>
+                  <dd className="mono">
+                    {item.dependsOnCodes.length > 0
+                      ? item.dependsOnCodes.join(", ")
+                      : "Tidak ada dependensi."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Rantai Spesifikasi</dt>
+                  <dd className="mono">
+                    {specChain.length === 0
+                      ? "Belum ada tautan spec."
+                      : specChain.join(" · ")}
+                  </dd>
+                </div>
+                {item.blockedReason.length > 0 && (
+                  <div className="facts-full">
+                    <dt>Alasan BLOCKED</dt>
+                    <dd className="field-error">{item.blockedReason}</dd>
+                  </div>
+                )}
+                {item.driftStatus !== "CLEAN" && (
+                  <div className="facts-full">
+                    <dt>Status Drift</dt>
+                    <dd className="mono">{item.driftStatus}</dd>
+                  </div>
+                )}
+              </dl>
+
+              {dodTotal > 0 && (
+                <div className="stack-sm">
+                  <span className="mono">{`Definition of Done: ${dodDone}/${dodTotal}`}</span>
+                  <ul className="dod-list">
+                    {item.dodChecklist.map((entry) => (
+                      <li key={entry.id} className="dod-item">
+                        <Button
+                          size="sm"
+                          variant={entry.done ? "primary" : "quiet"}
+                          disabled={!canMutate || transition.isPending}
+                          onClick={() => {
+                            const nextDod = item.dodChecklist.map((c) =>
+                              c.id === entry.id ? { ...c, done: !c.done } : c,
+                            );
+                            transition.mutate(
+                              {
+                                params: { id: projectId, taskId: item.code },
+                                body: {
+                                  status: parseTaskStatus(item.status),
+                                  expectedVersion: item.version,
+                                  dodChecklist: nextDod,
+                                },
+                              },
+                              {
+                                onError: (err) => {
+                                  notices.danger(describeError(err));
+                                },
+                              },
+                            );
+                          }}
+                        >
+                          {entry.done ? (
+                            <CheckSquareIcon size={13} />
+                          ) : (
+                            <SquareIcon size={13} />
+                          )}
+                          <span>{entry.label}</span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <dl className="facts facts-two-col">
+                <div>
+                  <dt>Implementation Receipt · File Disentuh</dt>
+                  <dd className="mono">
+                    {item.touchedFiles.length === 0
+                      ? "Belum ada receipt file."
+                      : item.touchedFiles.join(", ")}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Commit SHA</dt>
+                  <dd className="mono">
+                    {item.gitCommitSha.trim().length > 0
+                      ? item.gitCommitSha
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="facts-full">
+                  <dt>Ringkasan Verifikasi</dt>
+                  <dd>
+                    {item.verificationSummary.trim().length > 0
+                      ? item.verificationSummary
+                      : "Belum ada ringkasan verifikasi."}
+                  </dd>
+                </div>
+              </dl>
             </div>
           )}
 
-          <dl className="facts">
-            <div>
-              <dt>Implementation Receipt · File Disentuh</dt>
-              <dd className="mono">
-                {item.touchedFiles.length === 0
-                  ? "Belum ada receipt file."
-                  : item.touchedFiles.join(", ")}
-              </dd>
-            </div>
-            <div>
-              <dt>Ringkasan Verifikasi</dt>
-              <dd>
-                {item.verificationSummary.trim().length > 0
-                  ? item.verificationSummary
-                  : "Belum ada ringkasan verifikasi."}
-              </dd>
-            </div>
-            <div>
-              <dt>Commit SHA</dt>
-              <dd className="mono">
-                {item.gitCommitSha.trim().length > 0 ? item.gitCommitSha : "-"}
-              </dd>
-            </div>
-          </dl>
-
-          {canMutate && (
-            <div className="row" role="region" aria-label="Aksi alur kartu">
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  onOpenMove();
-                }}
-              >
-                Pindahkan Status / Urutan
-              </Button>
-              {item.status !== "BLOCKED" && (
-                <Button
-                  variant="quiet"
-                  onClick={() => {
-                    onOpenMove("BLOCKED");
-                  }}
-                >
-                  Tandai BLOCKED
-                </Button>
-              )}
-              {item.status === "IN_REVIEW" && (
-                <Button
-                  variant="quiet"
-                  onClick={() => {
-                    onOpenMove("IN_PROGRESS");
-                  }}
-                >
-                  Minta Revisi
-                </Button>
-              )}
-              {item.claimedByAgent.length > 0 && (
-                <Button
-                  variant="quiet"
-                  disabled={transition.isPending}
-                  onClick={releaseLease}
-                >
-                  Lepas Lease
-                </Button>
-              )}
-            </div>
+          {activeTab === "comments" && (
+            <TaskCommentsSection
+              projectId={projectId}
+              taskCode={item.code}
+              canMutate={canMutate}
+            />
           )}
 
-          <TaskCommentsSection
-            projectId={projectId}
-            taskCode={item.code}
-            canMutate={canMutate}
-          />
+          {activeTab === "capsule" && (
+            <TaskCapsuleSection projectId={projectId} taskCode={item.code} />
+          )}
 
           <div className="actions">
-            <Button variant="quiet" onClick={onClose}>
+            <Button variant="quiet" size="sm" onClick={onClose}>
               Tutup
             </Button>
             {canMutate && (
               <Button
                 variant="quiet"
+                size="sm"
                 onClick={() => {
                   setEditing(true);
                 }}
@@ -1576,7 +1849,17 @@ export function TaskDetailDialog({
                 Ubah Detail
               </Button>
             )}
-            <Button onClick={onInspectCapsule}>Lihat Kapsul MCP</Button>
+            {activeTab !== "capsule" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setActiveTab("capsule");
+                }}
+              >
+                <CpuIcon size={13} />
+                Lihat Kapsul MCP
+              </Button>
+            )}
           </div>
         </div>
       )}

@@ -5,6 +5,8 @@ import { useServices } from "@/app/services";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { settled, useAppForm, validation } from "@/components/ui/form";
+import { DownloadIcon } from "@/components/ui/icons";
+import { Badge, SurfaceCard } from "@/components/ui/primitives";
 import { endpoints } from "@/core/api/endpoints";
 import { describeError } from "@/core/api/errors";
 import { queryFor } from "@/core/api/queries";
@@ -379,16 +381,13 @@ function ProgressSnapshotCard({ projectId }: { projectId: string }) {
   });
 
   return (
-    <section className="panel stack" aria-label="Snapshot PROGRESS.md">
-      <div className="page-header">
-        <div>
-          <h2>Snapshot docs/PROGRESS.md (Bebas Rahasia)</h2>
-          <p className="quiet">
-            Simpan ringkasan papan Kanban dan ADR aktif ini ke repo proyek tanpa
-            menyertakan API key atau rahasia.
-          </p>
-        </div>
+    <SurfaceCard
+      title="Snapshot docs/PROGRESS.md (Bebas Rahasia)"
+      description="Simpan ringkasan papan Kanban dan ADR aktif ini ke repo proyek tanpa menyertakan API key atau rahasia."
+      ariaLabel="Snapshot PROGRESS.md"
+      actions={
         <Button
+          size="sm"
           onClick={() => {
             if (loaded) {
               void snapshotQuery.refetch();
@@ -397,28 +396,31 @@ function ProgressSnapshotCard({ projectId }: { projectId: string }) {
             }
           }}
         >
+          <DownloadIcon size={13} />
           {loaded ? "Muat Ulang Snapshot" : "Muat Snapshot PROGRESS.md"}
         </Button>
-      </div>
-
+      }
+    >
       {loaded && (
         <QueryView
           query={snapshotQuery}
           loading="Menyusun snapshot Markdown..."
         >
           {({ data }) => (
-            <div className="stack">
-              <p className="mono">
-                {`Proyek: ${data.projectCode} · ADR Aktif: ${data.activeAdrCount} · Dibuat: ${data.generatedAt}`}
-              </p>
-              <pre className="code-box">{data.markdown}</pre>
+            <div className="stack-sm">
+              <div className="row-tight">
+                <Badge tone="accent">{data.projectCode}</Badge>
+                <Badge>{`ADR Aktif: ${data.activeAdrCount}`}</Badge>
+                <span className="mono quiet">{data.generatedAt}</span>
+              </div>
+              <pre className="code-box doc-preview-box">{data.markdown}</pre>
             </div>
           )}
         </QueryView>
       )}
 
-      <div className="stack">
-        <h2>Backup Database di Luar Git</h2>
+      <div className="sub-card">
+        <h3>Backup Database di Luar Git</h3>
         <p className="quiet">
           Salin <span className="mono">.kanban-local.example.json</span> menjadi{" "}
           <span className="mono">.kanban-local.json</span> (di-ignore Git), lalu
@@ -428,7 +430,7 @@ function ProgressSnapshotCard({ projectId }: { projectId: string }) {
           {".\\backend\\scripts\\backup_kanban.ps1"}
         </pre>
       </div>
-    </section>
+    </SurfaceCard>
   );
 }
 
@@ -470,12 +472,25 @@ export function TeamProgressPanel({
                   return (
                     <tr key={member.userId}>
                       <td className="mono">{member.email}</td>
-                      <td className="mono">{member.memberRole}</td>
+                      <td>
+                        <Badge
+                          tone={
+                            member.memberRole === "OWNER"
+                              ? "accent"
+                              : member.memberRole === "ADMIN"
+                                ? "warn"
+                                : "neutral"
+                          }
+                        >
+                          {member.memberRole}
+                        </Badge>
+                      </td>
                       {canManage && (
                         <td>
                           <div className="actions">
                             {canRemove && (
                               <Button
+                                size="sm"
                                 variant="quiet"
                                 disabled={removeMember.isPending}
                                 onClick={() => {
